@@ -1,6 +1,7 @@
 import { ConfigError, decryptConfig, encryptConfig, LIMITS, mergeSavedSecrets, normalizeBaseUrl, normalizeConfig, PROVIDERS, redactConfig } from "./config.js";
 import { explainStatus, LlmError, streamLines } from "./llm.js";
 import { buildManifest, VERSION } from "./manifest.js";
+import { openMemory } from "./memory.js";
 import { runSearch } from "./search.js";
 import { createTmdb, TmdbError } from "./tmdb.js";
 
@@ -174,7 +175,15 @@ export async function handle(request) {
     }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Not found" }, { status: 404 });
     if (parts.length === 1 && parts[0] === "health") {
-      return json({ ok: true, version: VERSION, encryptionKey: (process.env.ENCRYPTION_KEY || "").length >= 32 });
+      const memory = openMemory();
+      const remembered = !!(await memory.get("health"));
+      memory.set("health", 1, 3600);
+      return json({
+        ok: true,
+        version: VERSION,
+        encryptionKey: (process.env.ENCRYPTION_KEY || "").length >= 32,
+        runtimeCache: !memory.available ? "none" : remembered ? "working" : "empty",
+      });
     }
     if (parts.length === 1 && parts[0] === "manifest.json") return json(buildManifest(origin, null), { cache: cacheFor(HOUR, HOUR) });
     if (parts.length === 2 && parts[1] === "manifest.json") {

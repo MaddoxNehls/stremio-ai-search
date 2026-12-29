@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { LruCache } from "./cache.js";
 import { LlmError, streamLines } from "./llm.js";
+import { openMemory } from "./memory.js";
+import { VERSION } from "./manifest.js";
 import { posterFor, tmdbImage } from "./posters.js";
 import { buildMessages, createParser, genreNames } from "./prompt.js";
 import { analyzeQuery, GENRES, isoDate, titleKey } from "./query.js";
@@ -9,6 +11,8 @@ import { createTmdb, displayTitle, isSameTitle, pickMatch, releaseDate, TmdbErro
 const FINISH_MS = 2000; // kept back from the time limit for the last lookups
 const POOL_WAIT_MS = 3000;
 const MAX_CANDIDATES = 80;
+const HEDGE_MS = 3000; // silence from the model before the backup also starts
+const LANE_MIN_RESULTS = 30; // smaller requests are quick enough in one piece
 const TV_NOISE = [10763, 10766, 10767]; // news, soaps, talk shows
 const ACCOUNT_ERRORS = new Set([400, 401, 402, 403, 404, 422]);
 
@@ -33,7 +37,7 @@ async function settledBy(promises, deadline) {
 /** TMDB Discover filters equivalent to the enforceable parts of the query. */
 function discoverFilters(analysis, type) {
   const side = type === "movie" ? "movie" : "tv";
-  const { window, genres, excludeGenres, language } = analysis;
+  const { window, genres, excludeGenres, language, length } = analysis;
   const include = genres.map((g) => GENRES[g][side]);
   const exclude = excludeGenres.flatMap((g) => GENRES[g][side]);
   if (type === "series" && !genres.includes("reality")) exclude.push(...TV_NOISE);
@@ -45,6 +49,8 @@ function discoverFilters(analysis, type) {
   }
   if (include.flat().length) params.with_genres = [...new Set(include.flat())].join(",");
   if (exclude.length) params.without_genres = exclude.join(",");
+  if (length?.min) params["with_runtime.gte"] = length.min;
+  if (length?.max) params["with_runtime.lte"] = length.max;
   if (language) params.with_original_language = language;
   // False when TMDB cannot express one of the genres, so its list is only a hint.
   return { params, exact: include.every((ids) => ids.length) };
@@ -105,7 +111,7 @@ async function toMeta(details, type, config) {
   };
 }
 
-async function search({ config, type, query, daily, now }) {
+async function search({ config, type, query, daily, now, memory }) {
   const started = Date.now();
   const deadline = started + config.timeout * 1000;
   const today = isoDate(now);
@@ -125,7 +131,7 @@ async function search({ config, type, query, daily, now }) {
   const stopModel = new AbortController();
   const hardTimer = setTimeout(() => stopLookups.abort(), deadline - started);
   const modelTimer = setTimeout(() => stopModel.abort(), Math.max(1000, deadline - started - FINISH_MS));
-  const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, signal: stopLookups.signal });
+  const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, signal: stopLookups.signal, memory });
 
   let badTmdbKey = false;
   const watchKey = (error) => {
@@ -138,7 +144,7 @@ async function search({ config, type, query, daily, now }) {
   try {
     // --- What the title index already knows -------------------------------
     const titleHits = tmdb.search(type, analysis.text.slice(0, 120)).catch((error) => (watchKey(error), []));
-    const themeless = !analysis.theme.length && (analysis.genres.length || analysis.window || analysis.language);
+    const themeless = !analysis.theme.length && (analysis.genres.length || analysis.window || analysis.language || analysis.length);
     const exactHits = titleHits.then((hits) =>
       hits
         .filter((h) => isSameTitle(h, analysis.key) && releaseDate(h) && h.poster_path)
@@ -176,6 +182,21 @@ async function search({ config, type, query, daily, now }) {
       return { from: valid(from) ? `${from}-01-01` : "1880-01-01", to: valid(to) ? `${to}-12-31` : "2999-12-31" };
     };
 
+    const lengthFor = () => {
+      if (analysis.length) return analysis.length;
+      const min = Number(header.min_minutes) || 0;
+      const max = Number(header.max_minutes) || 0;
+      return min > 0 || max >= 15 ? { min, max } : null;
+    };
+
+    function fitsLength(details) {
+      const length = lengthFor();
+      if (!length) return true;
+      // An unknown length is common for series and unreleased films, but suspicious for a released one.
+      if (!details.runtime) return type === "series" || releaseDate(details) > today;
+      return details.runtime >= (length.min || 0) && (!length.max || details.runtime <= length.max);
+    }
+
     function allowed(item, details) {
       const date = releaseDate(item);
       const window = windowFor();
@@ -184,6 +205,7 @@ async function search({ config, type, query, daily, now }) {
       if (window?.seasons) {
         if (details && !(details.last_air_date >= window.from)) return false;
       } else if (window && (date < window.from || date > window.to)) return false;
+      if (details && !fitsLength(details)) return false;
       const ids = item.genre_ids || item.genres?.map((g) => g.id) || [];
       if (ids.some((id) => excludedIds.has(id))) return false;
       const named = ["title", "franchise", "person"].includes(header.kind);
@@ -212,9 +234,10 @@ async function search({ config, type, query, daily, now }) {
     }
 
     // --- Model stream -------------------------------------------------------
-    const slots = [];
+    const lanes = config.ai.fast && want >= LANE_MIN_RESULTS && !candidates.length ? ["best", "deeper"] : [undefined];
+    const laneSlots = lanes.map(() => []);
     const accepted = new Set();
-    const addSlot = (promise) => {
+    const addSlot = (slots, promise) => {
       stats.suggested++;
       if (slots.length >= 150) return;
       slots.push(
@@ -226,9 +249,17 @@ async function search({ config, type, query, daily, now }) {
       );
     };
 
-    const parser = createParser({
+    let headerLane = Infinity;
+    const parserFor = (lane) => createParser({
       onHeader(value) {
+        // Both requests describe the search; the first one's reading decides.
+        if (lane >= headerLane || !Object.keys(value).length) return;
+        headerLane = lane;
+        const before = JSON.stringify([header.kind, header.people, header.role, header.name]);
         header = value;
+        if (JSON.stringify([header.kind, header.people, header.role, header.name]) === before) return;
+        credits = null;
+        collection = Promise.resolve([]);
         if (header.kind === "person") {
           const people = (Array.isArray(header.people) ? header.people : [header.name]).filter((p) => typeof p === "string" && p).slice(0, 3);
           credits = Promise.all(people.map((name) => tmdb.credits(type, name, header.role)))
@@ -244,6 +275,7 @@ async function search({ config, type, query, daily, now }) {
       },
       onTitle(title, year) {
         addSlot(
+          laneSlots[lane],
           (async () => {
             const filmography = credits && (await credits);
             const item = filmography?.length ? pickMatch(filmography, title, year) : await tmdb.find(type, title, year);
@@ -256,31 +288,45 @@ async function search({ config, type, query, daily, now }) {
         );
       },
       onCandidate(index) {
-        if (candidates[index]) addSlot(resolve(candidates[index]));
+        if (candidates[index]) addSlot(laneSlots[lane], resolve(candidates[index]));
       },
     });
 
+    const perLane = Math.ceil((want * 1.15) / lanes.length) + (lanes.length > 1 ? 4 : 0);
+    const runLane = async (lane) => {
+      const parser = parserFor(lane);
+      try {
+        return await streamLines({
+          ai: config.ai,
+          messages: buildMessages({
+            analysis, type, count: perLane, today, candidates, taste: config.taste, daily, lane: lanes[lane],
+          }),
+          signal: stopModel.signal,
+          // A model that was told to think is expected to be silent for a while.
+          patienceMs: ["auto", "none"].includes(config.ai.reasoning) ? HEDGE_MS : config.timeout * 400,
+          onLine: (line) => parser.line(line),
+        });
+      } finally {
+        parser.end();
+      }
+    };
+    const outcomes = await Promise.allSettled(lanes.map((_, lane) => runLane(lane)));
+    Object.assign(stats, outcomes.find((o) => o.value)?.value, { requests: lanes.length });
+    const failed = outcomes.find((o) => o.reason)?.reason;
     let modelError = null;
     let cutShort = false;
-    try {
-      const info = await streamLines({
-        ai: config.ai,
-        messages: buildMessages({ analysis, type, count: Math.ceil(want * 1.15), today, candidates, taste: config.taste, daily }),
-        signal: stopModel.signal,
-        patienceMs: config.timeout * 400,
-        onLine: (line) => parser.line(line),
-      });
-      Object.assign(stats, info);
-    } catch (error) {
-      if (!stopModel.signal.aborted) modelError = error instanceof LlmError ? error : new LlmError("The AI provider did not answer in time.");
-      else if (accepted.size < want) cutShort = true;
-    }
-    parser.end();
+    if (failed && stopModel.signal.aborted) cutShort = accepted.size < want;
+    // One request out of two is a smaller answer, not a failed one.
+    else if (failed && outcomes.some((o) => o.value)) cutShort = true;
+    else if (failed) modelError = failed instanceof LlmError ? failed : new LlmError("The AI provider did not answer in time.");
+    const slots = laneSlots.flat();
     if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
     if (cutShort && !slots.length) modelError = new LlmError("The AI provider did not answer in time.");
 
     // --- Assemble -------------------------------------------------------------
-    const { values: ranked, complete } = await settledBy(slots, deadline);
+    const { values, complete } = await settledBy(slots, deadline);
+    // Checked again because a line may have arrived before the description of the search.
+    const ranked = values.filter((entry) => allowed(entry.item, entry.details));
     const list = new Map();
     const listedIds = new Set();
     const add = (entries) => {
@@ -320,7 +366,7 @@ async function search({ config, type, query, daily, now }) {
       const filmography = (credits && (await Promise.race([credits, delay(deadline - Date.now())]))) || [];
       await topUp(filmography.filter((c) => (c.vote_count || 0) >= 10));
     } else if (!kind || kind === "discover") {
-      const answersQuery = !analysis.like && (analysis.window || analysis.genres.length || analysis.language);
+      const answersQuery = !analysis.like && (analysis.window || analysis.genres.length || analysis.language || analysis.length);
       if (answersQuery) await topUp((await pool()).fill);
       if (modelError && !list.size) {
         if (analysis.like) {
@@ -348,20 +394,37 @@ async function search({ config, type, query, daily, now }) {
   }
 }
 
-/** Cached, de-duplicated entry point used by the catalog route. */
+const DAY = 86_400;
+
+/**
+ * Cached, de-duplicated entry point used by the catalog route. The CDN already
+ * keeps answers per address; this also covers other spellings of the same
+ * search, other regions and new deployments.
+ */
 export async function runSearch({ config, type, query, daily = false, now = new Date() }) {
-  const id = createHash("sha256")
-    .update(JSON.stringify([config, type, query.trim().toLowerCase(), daily, isoDate(now)]))
-    .digest("base64");
+  const wording = query.toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?,]+$/, "").trim();
+  const fresh = !!analyzeQuery(query, now).window?.fresh;
+  const id = `results:${createHash("sha256")
+    .update(JSON.stringify([VERSION, config, type, wording, daily, daily || fresh ? isoDate(now) : ""]))
+    .digest("base64url")}`;
   const hit = results.get(id);
   if (hit) return hit;
   if (running.has(id)) return running.get(id);
-  const promise = search({ config, type, query, daily, now })
-    .then((result) => {
-      if (result.status === "ok") results.set(id, result);
-      return result;
-    })
-    .finally(() => running.delete(id));
+  const memory = openMemory();
+  const work = async () => {
+    const kept = await memory.get(id);
+    if (kept) {
+      results.set(id, kept);
+      return kept;
+    }
+    const result = await search({ config, type, query, daily, now, memory });
+    if (result.status === "ok") {
+      results.set(id, result);
+      memory.set(id, result, daily ? DAY / 2 : fresh ? DAY / 4 : 3 * DAY);
+    }
+    return result;
+  };
+  const promise = work().finally(() => running.delete(id));
   running.set(id, promise);
   return promise;
 }

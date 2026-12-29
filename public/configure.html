@@ -98,7 +98,7 @@
         </label>
       </div>
       <datalist id="models"></datalist>
-      <p class="hint">Pick a small, fast model: speed matters more than depth here. The backup takes over when the first is slow or down.</p>
+      <p class="hint">Pick a small, fast model: speed matters more than depth here. The backup joins in when the first is down or silent for 3 seconds, and whichever answers first is used.</p>
       <div class="actions"><button type="button" class="small" id="loadModels">List available models</button><span class="hint" id="modelsNote" role="status"></span></div>
     </section>
 
@@ -178,7 +178,7 @@
         <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" placeholder="Model default"></label>
         <label>Output limit, tokens <input id="maxTokens" type="number" min="500" max="64000" step="500" placeholder="8000"></label>
       </div>
-      <label class="check"><input id="fast" type="checkbox" checked> <span>Prefer the fastest host on OpenRouter<span class="hint" style="display:block">May cost slightly more than the cheapest one.</span></span></label>
+      <label class="check"><input id="fast" type="checkbox" checked> <span>Speed first<span class="hint" style="display:block">Splits big searches into two requests at once and uses the fastest host on OpenRouter. Turn off if your provider limits how many requests you can make.</span></span></label>
       <label>Extra headers, as JSON <textarea id="headers" rows="2" spellcheck="false" placeholder='{"X-Title": "Stremio"}'></textarea></label>
       <label>Extra request fields, as JSON <textarea id="body" rows="2" spellcheck="false" placeholder='{"provider": {"only": ["openai"]}}'></textarea></label>
     </details>

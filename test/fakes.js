@@ -5,7 +5,7 @@ import { clearTmdbCache } from "../src/tmdb.js";
 process.env.ENCRYPTION_KEY = "test-key-test-key-test-key-test-key";
 
 export const CONFIG = {
-  ai: { provider: "custom", baseUrl: "https://ai.test/v1", key: "k", model: "test-model", reasoning: "auto", maxTokens: 8000, fast: true },
+  ai: { provider: "custom", baseUrl: "https://ai.test/v1", key: "k", model: "test-model", reasoning: "auto", maxTokens: 8000, fast: false },
   tmdb: { key: "tmdb-key", language: "en-US" },
   posters: { source: "tmdb" },
   results: 50,
@@ -88,7 +88,7 @@ export function install(world) {
     const details = path.match(/^\/movie\/(\d+)$/);
     if (details) {
       const f = all().find((x) => x.id === Number(details[1]));
-      return reply({ ...f, genres: f.genre_ids.map((id) => ({ id, name: `G${id}` })), imdb_id: `tt${1000000 + f.id}` });
+      return reply({ runtime: 100, ...f, genres: f.genre_ids.map((id) => ({ id, name: `G${id}` })), imdb_id: `tt${1000000 + f.id}` });
     }
     throw new Error(`Unhandled TMDB path ${path}`);
   };

@@ -155,3 +155,93 @@ test("RPDB posters are used where they exist and fall back to TMDB", async () =>
   assert.match(r.metas[0].poster, /ratingposterdb\.com\/t0-abc\/imdb\/poster-default\/tt/);
   assert.match(r.metas[1].poster, /image\.tmdb\.org\/t\/p\/w500/);
 });
+
+test("a running time is enforced on real data, from the query or the model's reading", async () => {
+  const films = [film("Quick Laugh", "2001-01-01", { runtime: 84, genre_ids: [35] }), film("Endless Laugh", "2002-01-01", { runtime: 141, genre_ids: [35] }), film("Unknown Laugh", "2003-01-01", { runtime: 0, genre_ids: [35] })];
+  const calls = install({ films, ai: '{"kind":"discover"}\nEndless Laugh|2002\nQuick Laugh|2001\nUnknown Laugh|2003\n' });
+  assert.deepEqual(names(await run("comedies under 90 minutes")), ["Quick Laugh"]);
+  assert.match(calls.ai[0].messages[1].content, /at most 90 minutes/);
+  assert.ok(calls.tmdb.some((u) => u.includes("with_runtime.lte=90")));
+  install({ films, ai: '{"kind":"discover","max_minutes":90}\nEndless Laugh|2002\nQuick Laugh|2001\n' });
+  assert.deepEqual(names(await run("something funny before bed")), ["Quick Laugh"]);
+});
+
+const fast = { ai: { ...CONFIG.ai, fast: true } };
+
+test("a large search is written by two requests, best answers first", async () => {
+  const films = ["Heat", "Ronin", "Thief", "Rififi"].map((t) => film(t, "1995-01-01"));
+  const deeper = (b) => /already listing/.test(b.messages[1].content);
+  let calls = install({
+    films,
+    ai: async (b) => {
+      if (deeper(b)) return '{"kind":"discover","from":1900}\nThief|1995\nRififi|1995\nHeat|1995\n';
+      await new Promise((r) => setTimeout(r, 60));
+      return '{"kind":"discover"}\nHeat|1995\nRonin|1995\n';
+    },
+  });
+  let r = await run("cool criminals", fast);
+  assert.deepEqual([names(r), r.status, calls.ai.length], [["Heat", "Ronin", "Thief", "Rififi"], "ok", 2]);
+
+  // One failing request leaves the other's answers, and they are not cached for long.
+  calls = install({ films, ai: (b) => (deeper(b) ? '{"kind":"discover"}\nThief|1995\n' : new Response("", { status: 503 })) });
+  r = await run("cool criminals", fast);
+  assert.deepEqual([names(r), r.status], [["Thief"], "partial"]);
+
+  calls = install({ films, ai: "Heat|1995\n" });
+  await run("cool criminals", { ...fast, results: 20 });
+  assert.equal(calls.ai.length, 1, "small searches use one request");
+});
+
+test("a limit found by the first request also applies to the second", async () => {
+  install({
+    films: [film("Old", "1960-01-01"), film("Newer", "1995-01-01")],
+    ai: async (b) => {
+      if (/already listing/.test(b.messages[1].content)) return '{"kind":"discover"}\nOld|1960\n';
+      await new Promise((r) => setTimeout(r, 60));
+      return '{"kind":"discover","from":1990}\nNewer|1995\n';
+    },
+  });
+  assert.deepEqual(names(await run("grunge era", fast)), ["Newer"]);
+});
+
+test("a silent model is raced by the backup, and the first to write wins", async () => {
+  const films = [film("Heat", "1995-12-15")];
+  const wait = (ms, value) => new Promise((r) => setTimeout(() => r(value), ms).unref());
+  const ai = { ...CONFIG.ai, fallbackModel: "backup" };
+  install({ films, ai: (b) => (b.model === "backup" ? "Heat|1995\n" : wait(7000, "Heat|1995\n")) });
+  let start = Date.now();
+  let r = await run("criminals", { ai });
+  assert.deepEqual([names(r), r.stats.model], [["Heat"], "backup"]);
+  assert.ok(Date.now() - start < 4000);
+  install({ films, ai: (b) => wait(b.model === "backup" ? 3000 : 3500, "Heat|1995\n") });
+  r = await run("criminals", { ai });
+  assert.equal(r.stats.model, "test-model", "the first model is not abandoned");
+});
+
+test("Vercel's Runtime Cache is used when present and never required", async () => {
+  const key = Symbol.for("@vercel/request-context");
+  const saved = new Map();
+  const cache = { get: async (k) => saved.get(k), set: async (k, v) => void saved.set(k, structuredClone(v)) };
+  const films = [film("Heat", "1995-12-15")];
+  try {
+    globalThis[key] = { get: () => ({ cache, waitUntil() {} }) };
+    install({ films, ai: "Heat|1995\n" });
+    await run("criminals");
+    await new Promise((r) => setTimeout(r, 10));
+    // A new instance: nothing in memory. Another wording of the same search asks nobody.
+    let calls = install({ films, ai: "Heat|1995\n" });
+    assert.deepEqual(names(await run("  Criminals. ")), ["Heat"]);
+    assert.deepEqual([calls.ai.length, calls.tmdb.length], [0, 0]);
+    // A different search that names a known title needs no lookups for it.
+    calls = install({ films, ai: "Heat|1995\n" });
+    assert.deepEqual(names(await run("bank robbers")), ["Heat"]);
+    assert.ok(!calls.tmdb.some((u) => /movie\/\d+|query=Heat/.test(u)));
+    assert.doesNotMatch(JSON.stringify([...saved]), /tmdb-key/);
+
+    globalThis[key] = { get: () => ({ cache: { get: () => Promise.reject(new Error("down")), set: () => { throw new Error("down"); } } }) };
+    install({ films, ai: "Heat|1995\n" });
+    assert.deepEqual(names(await run("criminals")), ["Heat"]);
+  } finally {
+    delete globalThis[key];
+  }
+});

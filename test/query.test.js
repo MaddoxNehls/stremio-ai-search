@@ -70,3 +70,24 @@ test("title keys ignore punctuation, accents and articles", () => {
   assert.equal(titleKey("The Office"), "office");
   assert.equal(titleKey("Schindler's List"), titleKey("schindlers list"));
 });
+
+test("running times are read, enforced and removed from the theme", () => {
+  const len = (q) => { const l = a(q).length; return l && [l.min, l.max]; };
+  assert.deepEqual(len("comedies under 90 minutes"), [40, 90]);
+  assert.deepEqual(len("horror movies no longer than an hour and a half"), [40, 90]);
+  assert.deepEqual(len("thrillers less than 2 hours long"), [40, 120]);
+  assert.deepEqual(len("sci-fi 1h30 or less"), [40, 90]);
+  assert.deepEqual(len("epics over 2.5 hours"), [150, null]);
+  assert.deepEqual(len("a 90 minute thriller"), [77, 101]);
+  assert.deepEqual(len("90-minute movies"), [77, 101]);
+  assert.deepEqual(len("short horror movies"), [40, 95]);
+  assert.deepEqual(len("animated short films"), [0, 40]);
+  assert.deepEqual(len("shows with episodes under 30 minutes"), [0, 30]);
+  for (const title of ["the big short", "the big short movie", "one hour photo", "90 minutes in heaven", "127 hours", "short term 12", "24 hour party people movie", "48 hrs", "the long goodbye", "gone in 60 seconds", "movies about a man with less than 24 hours to live"]) {
+    assert.equal(len(title), null, title);
+  }
+  assert.deepEqual(a("comedies under 90 minutes").theme, []);
+  assert.equal(a("comedies under 90 minutes").only, "movie");
+  assert.equal(a("shows with episodes under 30 minutes").only, "series");
+  assert.equal(a("movies like heat under 2 hours").like, "heat");
+});

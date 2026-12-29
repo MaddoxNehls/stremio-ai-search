@@ -28,6 +28,7 @@ LINE 1 FIELDS
 "role": "actor", "director" or "writer" (kind person)
 "narrowed": true if a person search has an extra condition beyond the name, such as a genre or mood
 "like": the title they want something similar to, if any
+"max_minutes", "min_minutes": only if they restrict the running time, such as "something short"
 "from", "to": first and last release year, only if they restrict when titles were RELEASED. A story's setting is not a release date.
 Omit fields that do not apply.
 
@@ -48,7 +49,18 @@ function describeCandidate(item, index) {
   return `@${index + 1} ${parts.join(" | ")}${overview ? ` | ${overview}` : ""}`;
 }
 
-export function buildMessages({ analysis, type, count, today, candidates = [], taste, daily }) {
+/**
+ * Large searches are written by two requests at once: the first gives the best
+ * answers, the second the ones a single list would reach last. That halves the
+ * wait and gets past the titles every recommendation list repeats.
+ */
+const LANES = {
+  best: "A second search is collecting deeper cuts at the same moment, so give only the strongest answers.",
+  deeper:
+    "Another search is already listing the 25 most obvious answers. Skip those and give the next ones: titles that satisfy every condition just as well but are named less often, including lesser-known, foreign and older or newer ones where the search allows. Being less known never excuses a loose match. Still write line 1.",
+};
+
+export function buildMessages({ analysis, type, count, today, candidates = [], taste, daily, lane }) {
   const noun = type === "movie" ? "films" : "TV series";
   const { window } = analysis;
   const lines = [
@@ -59,10 +71,16 @@ export function buildMessages({ analysis, type, count, today, candidates = [], t
     const verb = window.seasons ? "that aired new episodes" : window.upcoming ? "scheduled for release" : "first released";
     lines.push(`Only ${noun} ${verb} between ${window.from} and ${window.to}. Anything else will be removed.`);
   }
+  const { length } = analysis;
+  if (length) {
+    const limits = [length.min && `at least ${length.min}`, length.max && `at most ${length.max}`].filter(Boolean).join(" and ");
+    lines.push(`Only ${noun} with ${type === "movie" ? "a running time" : "episodes"} of ${limits} minutes. Anything else will be removed.`);
+  }
   if (analysis.language) lines.push(`Only ${noun} whose original language is ${analysis.languageName}, unless this is the name of a specific title.`);
   if (analysis.excludeGenres.length) lines.push(`Never include: ${analysis.excludeGenres.join(", ")}.`);
   if (taste) lines.push(`This viewer's taste, for ordering and tie-breaks only; the search always wins: ${JSON.stringify(taste)}`);
   if (daily) lines.push(`This is a home screen row that changes daily. Favor variety over the usual picks. Variation seed: ${today}.`);
+  if (lane) lines.push(LANES[lane]);
   if (candidates.length) {
     lines.push(
       "",

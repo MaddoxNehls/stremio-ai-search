@@ -48,6 +48,7 @@ const STOPWORDS = new Set(
     "movie movies film films flick flicks show shows series tv television season seasons episode episodes sitcom sitcoms miniseries docuseries " +
     "new newest latest recent recently just released release releases out now playing theaters theatres cinemas cinema upcoming coming soon " +
     "year years month months week weeks last past this few couple since after before between until early late mid era decade " +
+    "runtime length long short quick minute minutes hour hours " +
     "pelicula peliculas serie filme filmes de del la el los las en").split(" ")
 );
 
@@ -162,13 +163,56 @@ export function parseWindow(q, now, original = q) {
   return null;
 }
 
+const AMOUNT = String.raw`(\d{1,3}(?:\.\d)?|an?|one|two|three|four)`;
+const TIME = String.raw`(?:${AMOUNT} ?(minutes?|mins?|m|hours?|hrs?|h)(?: ?(?:and )?(a half|\d{1,2})(?: ?(?:minutes?|mins?|m))?)?)\b(?! to )`;
+const AT_MOST = new RegExp(String.raw`\b(?:that(?:'s| is| are)? |with a (?:runtime|running time) (?:of )?)?(?:under|below|less than|shorter than|no longer than|no more than|not longer than|at most|up to|within|max(?:imum)?(?: of)?) ${TIME}(?: long)?`);
+const OR_LESS = new RegExp(String.raw`\b${TIME} (?:or (?:less|under|shorter)|max(?:imum)?|tops)\b`);
+const AT_LEAST = new RegExp(String.raw`\b(?:that(?:'s| is| are)? )?(?:over|above|more than|longer than|at least|min(?:imum)?(?: of)?) ${TIME}(?: long)?`);
+const OR_MORE = new RegExp(String.raw`\b${TIME} (?:or (?:more|longer)|plus)\b`);
+const ABOUT = new RegExp(String.raw`\b(?:about |around |roughly )?${AMOUNT}[ -](minute|min|hour|hr)()(?: long)?(?= (?:[a-z'-]+ ){0,2}(?:movies?|films?|flicks?|episodes?|shows?|comed(?:y|ies)|thrillers?|horrors?)\b)`);
+
+function minutesOf([, amount, unit, extra]) {
+  const n = Number(amount) || NUMBER_WORDS[amount] || 1;
+  if (unit.startsWith("m")) return Math.round(n);
+  return Math.round(n * 60 + (extra === "a half" ? 30 : Number(extra) || 0));
+}
+
+/**
+ * The running time a query asks for: { min, max, phrase } in minutes, or null.
+ * For series it means the length of an episode.
+ */
+export function parseLength(q) {
+  let m = q.match(AT_MOST) || q.match(OR_LESS);
+  if (m) {
+    const max = minutesOf(m);
+    // "Under 90 minutes" is a request for a short feature, not for short films.
+    return max >= 15 ? { min: max >= 60 ? 40 : 0, max, phrase: m[0] } : null;
+  }
+  m = q.match(AT_LEAST) || q.match(OR_MORE);
+  if (m) return { min: minutesOf(m), max: null, phrase: m[0] };
+  m = q.match(ABOUT);
+  if (m) {
+    const n = minutesOf(m);
+    if (n > 300) return null;
+    return { min: Math.round(n * 0.85), max: Math.round(n * 1.12), phrase: m[0] };
+  }
+  m = q.match(/\bshort films?\b/);
+  if (m) return { min: 0, max: 40, phrase: "short" };
+  m = q.match(/(?<!\bbig )\b(?:short|quick)(?= (?:[a-z'-]+ )?(?:movies?|flicks?)\b)/);
+  if (m) return { min: 40, max: 95, phrase: m[0] };
+  m = q.match(/\b(?:long|lengthy)(?= (?:[a-z'-]+ )?(?:movies?|films?|flicks?)\b)/);
+  return m ? { min: 150, max: null, phrase: m[0] } : null;
+}
+
 function matchGenres(text) {
   return Object.keys(GENRES).filter((key) => GENRES[key].re.test(text));
 }
 
 export function analyzeQuery(raw, now = new Date()) {
   const text = String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-  const q = normalizeText(text);
+  const whole = normalizeText(text);
+  const length = parseLength(whole);
+  const q = length ? whole.replace(length.phrase, " ").replace(/\s+/g, " ").trim() : whole;
 
   const excludedPhrases = [...q.matchAll(NEGATION)].map((m) => m[1]);
   const excludeGenres = [...new Set(excludedPhrases.flatMap(matchGenres))];
@@ -200,8 +244,10 @@ export function analyzeQuery(raw, now = new Date()) {
   return {
     text,
     key: titleKey(text),
-    only: isMovie === isSeries ? null : isMovie ? "movie" : "series",
+    // A running time without any mention of shows means a film.
+    only: isMovie === isSeries ? (length && !isSeries ? "movie" : null) : isMovie ? "movie" : "series",
     window,
+    length,
     genres,
     excludeGenres,
     language: language?.strong ? language.code : null,

@@ -109,43 +109,64 @@ async function* readContent(res) {
 
 /**
  * Calls onLine for every completed line. Resolves with { model, firstTokenMs }.
- * Falls back to the second model when the first fails or stays silent for
- * `patienceMs`, but only while nothing has been written yet.
+ *
+ * Providers are usually quick but now and then take many seconds to begin. So
+ * when nothing has been written after `patienceMs`, the backup model starts as
+ * well, without giving up on the first, and whichever writes first is used. A
+ * failure before the first word starts the backup at once.
  */
-export async function streamLines({ ai, messages, signal, patienceMs, onLine }) {
+export function streamLines({ ai, messages, signal, patienceMs, onLine }) {
   const models = [ai.model, ai.fallbackModel].filter(Boolean);
-  let lastError;
-  for (const [index, model] of models.entries()) {
-    const started = Date.now();
-    const silence = new AbortController();
-    const hasNext = index < models.length - 1;
-    const timer = hasNext && patienceMs ? setTimeout(() => silence.abort(), patienceMs) : null;
-    let firstTokenMs = null;
-    try {
-      const res = await open(ai, model, messages, AbortSignal.any([signal, silence.signal]));
-      let buffer = "";
-      for await (const text of readContent(res)) {
-        if (firstTokenMs === null) {
-          firstTokenMs = Date.now() - started;
-          clearTimeout(timer);
-        }
-        buffer += text;
-        const lines = buffer.split("\n");
-        buffer = lines.pop();
-        for (const line of lines) onLine(line);
-      }
-      if (buffer.trim()) onLine(buffer);
-      if (firstTokenMs === null) {
-        throw new LlmError(`The model "${model}" returned nothing. It may have spent its whole output limit thinking.`, 502);
-      }
-      return { model, firstTokenMs };
-    } catch (error) {
-      if (signal.aborted) throw error;
-      lastError = error instanceof LlmError ? error : new LlmError(explainStatus(0, model));
-      if (firstTokenMs !== null) throw lastError;
-    } finally {
+  const started = Date.now();
+  const running = new Set();
+  let next = 0;
+  let winner = null;
+  let timer = null;
+
+  return new Promise((resolve, reject) => {
+    const startNext = () => {
       clearTimeout(timer);
+      if (winner || signal.aborted || next >= models.length) return;
+      const run = { model: models[next++], stop: new AbortController() };
+      running.add(run);
+      if (patienceMs && next < models.length) timer = setTimeout(startNext, patienceMs);
+      attempt(run).then(resolve, (error) => {
+        running.delete(run);
+        if (signal.aborted || winner === run) reject(error);
+        else if (!winner && next < models.length) startNext();
+        else if (!winner && !running.size) reject(error);
+      });
+    };
+
+    async function attempt(run) {
+      try {
+        const res = await open(ai, run.model, messages, AbortSignal.any([signal, run.stop.signal]));
+        let buffer = "";
+        let firstTokenMs = null;
+        for await (const text of readContent(res)) {
+          if (!winner) {
+            winner = run;
+            firstTokenMs = Date.now() - started;
+            clearTimeout(timer);
+            for (const other of running) if (other !== run) other.stop.abort();
+          }
+          if (winner !== run) throw new LlmError("Another model answered first.");
+          buffer += text;
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (const line of lines) onLine(line);
+        }
+        if (firstTokenMs === null) {
+          throw new LlmError(`The model "${run.model}" returned nothing. It may have spent its whole output limit thinking.`, 502);
+        }
+        if (buffer.trim()) onLine(buffer);
+        return { model: run.model, firstTokenMs };
+      } catch (error) {
+        if (signal.aborted || error instanceof LlmError) throw error;
+        throw new LlmError(explainStatus(0, run.model));
+      }
     }
-  }
-  throw lastError;
+
+    startNext();
+  }).finally(() => clearTimeout(timer));
 }

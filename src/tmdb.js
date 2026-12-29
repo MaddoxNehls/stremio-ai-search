@@ -100,7 +100,32 @@ export function pickMatch(results, title, year) {
   return best?.item || null;
 }
 
-export function createTmdb({ key, language, adult = false, signal }) {
+// What is kept of a title: only what search.js reads, so the saved copy is small.
+const ITEM_FIELDS = [
+  "id", "title", "name", "original_title", "original_name", "release_date", "first_air_date", "genre_ids",
+  "original_language", "poster_path", "vote_count", "vote_average", "adult",
+];
+const DETAIL_FIELDS = [
+  ...ITEM_FIELDS, "genres", "overview", "backdrop_path", "imdb_id", "runtime", "status", "last_air_date", "belongs_to_collection",
+];
+const pick = (source, fields) => Object.fromEntries(fields.filter((f) => source[f] != null).map((f) => [f, source[f]]));
+
+function slimDetails(data) {
+  const slim = pick(data, DETAIL_FIELDS);
+  slim.imdb_id ||= data.external_ids?.imdb_id;
+  // For a series, the length of an episode.
+  slim.runtime ||= data.episode_run_time?.[0] || data.last_episode_to_air?.runtime || 0;
+  return slim;
+}
+
+/** Old titles rarely change; new ones still gain posters, votes and episodes. */
+function keepFor(item) {
+  const DAY = 86_400;
+  const settled = Date.now() - Date.parse(item.last_air_date || releaseDate(item)) > 365 * DAY * 1000;
+  return settled ? 21 * DAY : DAY;
+}
+
+export function createTmdb({ key, language, adult = false, signal, memory }) {
   const bearer = key.startsWith("ey");
   const headers = { Accept: "application/json", ...(bearer && { Authorization: `Bearer ${key}` }) };
 
@@ -117,6 +142,23 @@ export function createTmdb({ key, language, adult = false, signal }) {
     });
   }
 
+  /** Looks in this instance, then in the Runtime Cache, and only then asks TMDB. */
+  async function remembered(id, load) {
+    const local = cache.get(id);
+    if (local) return local;
+    const kept = await memory?.get(id);
+    if (kept) {
+      cache.set(id, kept);
+      return kept;
+    }
+    const value = await load();
+    if (value) {
+      cache.set(id, value);
+      memory?.set(id, value, keepFor(value));
+    }
+    return value;
+  }
+
   const list = (path, params, ttlMs) => get(path, params, ttlMs).then((data) => data.results || []);
   const includeAdult = String(adult);
   // Models answer with English titles, so those are matched against the English
@@ -128,14 +170,23 @@ export function createTmdb({ key, language, adult = false, signal }) {
     check: () => get("/configuration", {}, 1),
     search: (type, query, params = {}) =>
       list(`/search/${mediaPath(type)}`, { query, include_adult: includeAdult, ...params }),
-    details: (type, id) => get(`/${mediaPath(type)}/${id}`, { append_to_response: "external_ids" }),
+    details: (type, id) =>
+      remembered(`details:${type}:${id}:${language}`, async () =>
+        slimDetails(await get(`/${mediaPath(type)}/${id}`, { append_to_response: "external_ids" }))
+      ),
     recommendations: (type, id) => list(`/${mediaPath(type)}/${id}/recommendations`),
     collection: (id) => get(`/collection/${id}`).then((data) => data.parts || []),
     discover: (type, params, ttlMs) =>
       list(`/discover/${mediaPath(type)}`, { include_adult: includeAdult, ...params }, ttlMs),
 
     /** Resolves a model-written title to a real TMDB entry, or null. */
-    async find(type, title, year) {
+    find: (type, title, year) =>
+      remembered(`find:${type}:${titleKey(title)}:${year || ""}:${adult}`, async () => {
+        const match = await api.lookUp(type, title, year);
+        return match && pick(match, ITEM_FIELDS);
+      }),
+
+    async lookUp(type, title, year) {
       if (year) {
         // For movies `year` also covers festival and regional releases.
         const param = type === "movie" ? "year" : "first_air_date_year";
