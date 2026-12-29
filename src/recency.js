@@ -1,4 +1,4 @@
-const { tokenizeQuery, isContentNoun } = require("./queryLanguage");
+import { tokenizeQuery, isContentNoun } from "./language.js";
 
 // Phrases that ask for new releases on their own. Matched against the
 // accent-stripped, lowercased query ("últimos estrenos" -> "ultimos
@@ -73,4 +73,4 @@ function isRecencyQuery(query, currentYear) {
   return false;
 }
 
-module.exports = { isRecencyQuery };
+export { isRecencyQuery };

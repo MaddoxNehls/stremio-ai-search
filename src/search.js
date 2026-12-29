@@ -1,0 +1,371 @@
+import { createHash } from "node:crypto";
+import { LruCache } from "./cache.js";
+import { LlmError, streamLines } from "./llm.js";
+import { posterFor, tmdbImage } from "./posters.js";
+import { buildMessages, createParser, genreNames } from "./prompt.js";
+import { analyzeQuery, GENRES, isoDate, titleKey } from "./query.js";
+import { createTmdb, displayTitle, isSameTitle, pickMatch, releaseDate, TmdbError } from "./tmdb.js";
+
+const FINISH_MS = 2000; // kept back from the time limit for the last lookups
+const POOL_WAIT_MS = 3000;
+const MAX_CANDIDATES = 80;
+const TV_NOISE = [10763, 10766, 10767]; // news, soaps, talk shows
+const ACCOUNT_ERRORS = new Set([400, 401, 402, 403, 404, 422]);
+
+const results = new LruCache({ max: 200, ttlMs: 6 * 3_600_000 });
+const running = new Map();
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)).unref());
+
+/** Whatever has resolved by the deadline, in order; the rest is left out. */
+async function settledBy(promises, deadline) {
+  const values = new Array(promises.length).fill(null);
+  const all = Promise.all(promises.map((p, i) => p.then((v) => (values[i] = v), () => {})));
+  let timer;
+  const complete = await Promise.race([
+    all.then(() => true),
+    new Promise((resolve) => (timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now())))),
+  ]);
+  clearTimeout(timer);
+  return { values: values.filter(Boolean), complete };
+}
+
+/** TMDB Discover filters equivalent to the enforceable parts of the query. */
+function discoverFilters(analysis, type) {
+  const side = type === "movie" ? "movie" : "tv";
+  const { window, genres, excludeGenres, language } = analysis;
+  const include = genres.map((g) => GENRES[g][side]);
+  const exclude = excludeGenres.flatMap((g) => GENRES[g][side]);
+  if (type === "series" && !genres.includes("reality")) exclude.push(...TV_NOISE);
+  const params = {};
+  if (window) {
+    const field = type === "movie" ? "primary_release_date" : window.seasons ? "air_date" : "first_air_date";
+    params[`${field}.gte`] = window.from;
+    params[`${field}.lte`] = window.to;
+  }
+  if (include.flat().length) params.with_genres = [...new Set(include.flat())].join(",");
+  if (exclude.length) params.without_genres = exclude.join(",");
+  if (language) params.with_original_language = language;
+  // False when TMDB cannot express one of the genres, so its list is only a hint.
+  return { params, exact: include.every((ids) => ids.length) };
+}
+
+/**
+ * Real titles that satisfy the query's hard filters. `candidates` ground the
+ * model; `fill` is the subset that answers the whole query without it.
+ */
+async function buildPool(tmdb, analysis, type) {
+  const { params, exact } = discoverFilters(analysis, type);
+  const { window, theme } = analysis;
+  const fresh = window?.fresh;
+  const today = isoDate(new Date());
+  const popular = { ...params, sort_by: "popularity.desc", "vote_count.gte": window?.upcoming ? 0 : fresh ? 5 : 100 };
+  const rated = { ...params, sort_by: "vote_average.desc", "vote_count.gte": fresh ? 100 : 500 };
+  const page = (base, n) => tmdb.discover(type, { ...base, page: n }).catch(() => []);
+
+  const keywordIds = theme.length && theme.length <= 3 && !analysis.like ? await tmdb.keywords(theme).catch(() => []) : [];
+  const themed = keywordIds.length ? { ...popular, with_keywords: keywordIds.join("|"), "vote_count.gte": fresh ? 0 : 50 } : null;
+  const [themedPages, generalPages] = await Promise.all([
+    Promise.all(themed ? [page(themed, 1), page(themed, 2)] : []),
+    Promise.all([page(popular, 1), window?.upcoming ? [] : page(rated, 1), page(popular, 2), page(popular, 3)]),
+  ]);
+
+  const usable = (item) =>
+    item.poster_path && releaseDate(item) && (window?.upcoming || releaseDate(item) <= today);
+  const unique = (items) => [...new Map(items.filter(usable).map((i) => [i.id, i])).values()];
+  const themedItems = unique(themedPages.flat());
+  return {
+    candidates: unique([...themedItems, ...generalPages.flat()]).slice(0, MAX_CANDIDATES),
+    fill: !exact ? [] : theme.length ? themedItems : unique(generalPages.flat()),
+  };
+}
+
+function yearsOf(details, type) {
+  const first = releaseDate(details).slice(0, 4);
+  if (type === "movie" || !first) return first;
+  const ended = /ended|canceled/i.test(details.status || "");
+  const last = (details.last_air_date || "").slice(0, 4);
+  if (!ended) return `${first}-`;
+  return last && last !== first ? `${first}-${last}` : first;
+}
+
+async function toMeta(details, type, config) {
+  const imdbId = details.imdb_id || details.external_ids?.imdb_id;
+  if (!/^tt\d+$/.test(imdbId || "") || !details.poster_path) return null;
+  return {
+    id: imdbId,
+    type,
+    name: displayTitle(details),
+    poster: await posterFor(config.posters, imdbId, details.poster_path),
+    posterShape: "poster",
+    background: tmdbImage(details.backdrop_path, "w1280"),
+    description: details.overview || undefined,
+    releaseInfo: yearsOf(details, type) || undefined,
+    genres: genreNames(details),
+  };
+}
+
+async function search({ config, type, query, daily, now }) {
+  const started = Date.now();
+  const deadline = started + config.timeout * 1000;
+  const today = isoDate(now);
+  const analysis = analyzeQuery(query, now);
+  const want = config.results;
+  const stats = { model: null, firstTokenMs: null, suggested: 0, unverified: 0, filtered: 0 };
+  const done = (metas, status, message) => ({
+    metas: metas.slice(0, want),
+    status,
+    message,
+    fresh: !!analysis.window?.fresh,
+    stats: { ...stats, ms: Date.now() - started, results: Math.min(metas.length, want) },
+  });
+  if (analysis.key.length < 2 && analysis.text.length < 2) return done([], "empty");
+
+  const stopLookups = new AbortController();
+  const stopModel = new AbortController();
+  const hardTimer = setTimeout(() => stopLookups.abort(), deadline - started);
+  const modelTimer = setTimeout(() => stopModel.abort(), Math.max(1000, deadline - started - FINISH_MS));
+  const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, signal: stopLookups.signal });
+
+  let badTmdbKey = false;
+  const watchKey = (error) => {
+    if (error instanceof TmdbError && error.status === 401) {
+      badTmdbKey = true;
+      stopModel.abort();
+    }
+  };
+
+  try {
+    // --- What the title index already knows -------------------------------
+    const titleHits = tmdb.search(type, analysis.text.slice(0, 120)).catch((error) => (watchKey(error), []));
+    const themeless = !analysis.theme.length && (analysis.genres.length || analysis.window || analysis.language);
+    const exactHits = titleHits.then((hits) =>
+      hits
+        .filter((h) => isSameTitle(h, analysis.key) && releaseDate(h) && h.poster_path)
+        .sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0))
+        .filter((h, i) => (i === 0 ? (h.vote_count || 0) >= (themeless ? 1000 : 20) : (h.vote_count || 0) >= 200))
+        .slice(0, 3)
+    );
+
+    // "space shows" belongs to the series row only, but "Scary Movie" is a title.
+    if (analysis.only && analysis.only !== type && !((await exactHits)[0]?.vote_count >= 100)) {
+      return badTmdbKey ? done([], "error", "TMDB rejected the API key. Update it on the configure page.") : done([], "empty");
+    }
+
+    let poolPromise = null;
+    const pool = () => (poolPromise ||= buildPool(tmdb, analysis, type).catch(() => ({ candidates: [], fill: [] })));
+
+    // Ground the model only where its training data may be out of date.
+    let candidates = [];
+    if (analysis.window?.fresh) {
+      candidates = (await Promise.race([pool(), delay(POOL_WAIT_MS)]))?.candidates || [];
+    }
+
+    // --- Verification ------------------------------------------------------
+    let header = {};
+    let credits = null;
+    let collection = Promise.resolve([]);
+    const excludedIds = new Set(analysis.excludeGenres.flatMap((g) => GENRES[g][type === "movie" ? "movie" : "tv"]));
+
+    const windowFor = () => {
+      if (analysis.window) return analysis.window;
+      const from = Number(header.from) || 0;
+      const to = Number(header.to) || 0;
+      const valid = (y) => y >= 1880 && y <= now.getUTCFullYear() + 2;
+      if (!valid(from) && !valid(to)) return null;
+      return { from: valid(from) ? `${from}-01-01` : "1880-01-01", to: valid(to) ? `${to}-12-31` : "2999-12-31" };
+    };
+
+    function allowed(item, details) {
+      const date = releaseDate(item);
+      const window = windowFor();
+      if (!date || (item.adult && !config.adult)) return false;
+      if (!window?.upcoming && date > today) return false;
+      if (window?.seasons) {
+        if (details && !(details.last_air_date >= window.from)) return false;
+      } else if (window && (date < window.from || date > window.to)) return false;
+      const ids = item.genre_ids || item.genres?.map((g) => g.id) || [];
+      if (ids.some((id) => excludedIds.has(id))) return false;
+      const named = ["title", "franchise", "person"].includes(header.kind);
+      if (analysis.language && !named && item.original_language !== analysis.language) return false;
+      const seed = titleKey(analysis.like || header.like || "");
+      return !(seed && isSameTitle(item, seed));
+    }
+
+    const resolved = new Map();
+    /** Turns a TMDB result into { item, details, meta }, or null when it fails a check. */
+    function resolve(item, { pinned = false } = {}) {
+      if (!pinned && !allowed(item)) {
+        stats.filtered++;
+        return Promise.resolve(null);
+      }
+      if (!resolved.has(item.id)) {
+        resolved.set(
+          item.id,
+          tmdb.details(type, item.id).then(async (details) => ({ item, details, meta: await toMeta(details, type, config) }))
+        );
+      }
+      return resolved.get(item.id).then((entry) => {
+        if (!entry.meta || (!pinned && !allowed(entry.item, entry.details))) return null;
+        return entry;
+      });
+    }
+
+    // --- Model stream -------------------------------------------------------
+    const slots = [];
+    const accepted = new Set();
+    const addSlot = (promise) => {
+      stats.suggested++;
+      if (slots.length >= 150) return;
+      slots.push(
+        promise.then((entry) => {
+          if (entry) accepted.add(entry.meta.id);
+          if (accepted.size >= want) stopModel.abort();
+          return entry;
+        }).catch((error) => (watchKey(error), null))
+      );
+    };
+
+    const parser = createParser({
+      onHeader(value) {
+        header = value;
+        if (header.kind === "person") {
+          const people = (Array.isArray(header.people) ? header.people : [header.name]).filter((p) => typeof p === "string" && p).slice(0, 3);
+          credits = Promise.all(people.map((name) => tmdb.credits(type, name, header.role)))
+            .then((lists) => {
+              const known = lists.filter(Boolean);
+              if (!known.length || known.length < people.length) return null;
+              return known[0].filter((c) => known.every((list) => list.some((other) => other.id === c.id)));
+            })
+            .catch(() => null);
+        } else if (header.kind === "franchise" && type === "movie" && typeof header.name === "string") {
+          collection = tmdb.findCollection(header.name).catch(() => []);
+        }
+      },
+      onTitle(title, year) {
+        addSlot(
+          (async () => {
+            const filmography = credits && (await credits);
+            const item = filmography?.length ? pickMatch(filmography, title, year) : await tmdb.find(type, title, year);
+            if (!item) {
+              stats.unverified++;
+              return null;
+            }
+            return resolve(item);
+          })()
+        );
+      },
+      onCandidate(index) {
+        if (candidates[index]) addSlot(resolve(candidates[index]));
+      },
+    });
+
+    let modelError = null;
+    let cutShort = false;
+    try {
+      const info = await streamLines({
+        ai: config.ai,
+        messages: buildMessages({ analysis, type, count: Math.ceil(want * 1.15), today, candidates, taste: config.taste, daily }),
+        signal: stopModel.signal,
+        patienceMs: config.timeout * 400,
+        onLine: (line) => parser.line(line),
+      });
+      Object.assign(stats, info);
+    } catch (error) {
+      if (!stopModel.signal.aborted) modelError = error instanceof LlmError ? error : new LlmError("The AI provider did not answer in time.");
+      else if (accepted.size < want) cutShort = true;
+    }
+    parser.end();
+    if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
+    if (cutShort && !slots.length) modelError = new LlmError("The AI provider did not answer in time.");
+
+    // --- Assemble -------------------------------------------------------------
+    const { values: ranked, complete } = await settledBy(slots, deadline);
+    const list = new Map();
+    const listedIds = new Set();
+    const add = (entries) => {
+      for (const { item, meta } of entries) {
+        listedIds.add(item.id);
+        if (!list.has(meta.id)) list.set(meta.id, meta);
+      }
+    };
+    const resolveAll = async (items, options) => (await settledBy(items.map((i) => resolve(i, options)), deadline)).values;
+
+    const kind = header.kind;
+    let pins = [];
+    if (kind === "title" || kind === "franchise" || !kind) {
+      const minVotes = kind ? 0 : 300;
+      pins = await resolveAll((await exactHits).filter((h) => (h.vote_count || 0) >= minVotes && releaseDate(h) <= today), { pinned: true });
+      if (kind === "title" && !pins.length && ranked[0]) pins = [ranked[0]];
+    }
+    // A franchise search reads in release order, so the exact match is not moved ahead of it.
+    let series = await Promise.race([collection, delay(deadline - Date.now()).then(() => [])]);
+    if (type === "movie" && kind === "title" && pins[0]?.details.belongs_to_collection) {
+      series = await tmdb.collection(pins[0].details.belongs_to_collection.id).catch(() => []);
+    }
+    const inOrder = series.slice().sort((a, b) => releaseDate(a).localeCompare(releaseDate(b)));
+    if (kind !== "franchise" || !inOrder.length) add(pins);
+    add(await resolveAll(inOrder));
+    add(pins);
+    add(ranked);
+
+    // --- Top up with titles that are known to fit ------------------------------
+    const topUp = async (items) => {
+      // Some titles have no IMDb id or poster, so ask for a few extra.
+      const missing = want - list.size;
+      const unused = items.filter((item) => !listedIds.has(item.id));
+      if (missing > 0 && unused.length) add(await resolveAll(unused.slice(0, missing + 10)));
+    };
+    if (kind === "person" && !header.narrowed && !analysis.genres.length) {
+      const filmography = (credits && (await Promise.race([credits, delay(deadline - Date.now())]))) || [];
+      await topUp(filmography.filter((c) => (c.vote_count || 0) >= 10));
+    } else if (!kind || kind === "discover") {
+      const answersQuery = !analysis.like && (analysis.window || analysis.genres.length || analysis.language);
+      if (answersQuery) await topUp((await pool()).fill);
+      if (modelError && !list.size) {
+        if (analysis.like) {
+          const seed = pickMatch(await tmdb.search(type, analysis.like).catch(() => []), analysis.like);
+          if (seed) await topUp(await tmdb.recommendations(type, seed.id).catch(() => []));
+        } else {
+          await topUp((await titleHits).filter((h) => (h.vote_count || 0) >= 20));
+        }
+      }
+    }
+
+    const metas = [...list.values()];
+    if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
+    if (modelError) {
+      const needsAction = ACCOUNT_ERRORS.has(modelError.status);
+      return done(metas, metas.length && !needsAction ? "degraded" : "error", modelError.message);
+    }
+    if (!metas.length) return done([], "empty");
+    return done(metas, complete && !cutShort ? "ok" : "partial");
+  } finally {
+    clearTimeout(hardTimer);
+    clearTimeout(modelTimer);
+    stopModel.abort();
+    stopLookups.abort();
+  }
+}
+
+/** Cached, de-duplicated entry point used by the catalog route. */
+export async function runSearch({ config, type, query, daily = false, now = new Date() }) {
+  const id = createHash("sha256")
+    .update(JSON.stringify([config, type, query.trim().toLowerCase(), daily, isoDate(now)]))
+    .digest("base64");
+  const hit = results.get(id);
+  if (hit) return hit;
+  if (running.has(id)) return running.get(id);
+  const promise = search({ config, type, query, daily, now })
+    .then((result) => {
+      if (result.status === "ok") results.set(id, result);
+      return result;
+    })
+    .finally(() => running.delete(id));
+  running.set(id, promise);
+  return promise;
+}
+
+export function clearResultCache() {
+  results.clear();
+}

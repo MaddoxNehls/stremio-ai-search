@@ -449,7 +449,7 @@ function getLanguageName(code) {
   return (code && LANGUAGES[code] && LANGUAGES[code].name) || null;
 }
 
-module.exports = {
+export {
   analyzeQueryLanguage,
   detectQueryLanguage,
   getLanguageName,

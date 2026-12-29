@@ -1,10 +1,7 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
-  analyzeQueryLanguage,
-  detectQueryLanguage,
-} = require("../utils/queryLanguage");
-const { isRecencyQuery } = require("../utils/queryRecency");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyzeQueryLanguage, detectQueryLanguage } from "../src/language.js";
+import { isRecencyQuery } from "../src/recency.js";
 
 function lang(query) {
   const match = analyzeQueryLanguage(query);

@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { CONFIG, film, install } from "./fakes.js";
+import { runSearch } from "../src/search.js";
+
+const NOW = new Date("2026-12-29T12:00:00Z");
+const run = (query, config = {}) => runSearch({ config: { ...CONFIG, ...config }, type: "movie", query, now: NOW });
+const names = (r) => r.metas.map((m) => m.name);
+
+test("invented titles are dropped, never resolved to a lookalike", async () => {
+  install({
+    films: [film("Heat", "1995-12-15"), film("The Shadow", "1994-07-01")],
+    ai: '{"kind":"discover"}\nHeat|1995\nThe Shadow Protocol of Venice|2011\nHeat|2024\n',
+  });
+  const r = await run("tense heists");
+  assert.deepEqual(names(r), ["Heat"]);
+  assert.equal(r.stats.unverified, 2);
+  assert.equal(r.status, "ok");
+});
+
+test("'new' returns only titles inside the window, topped up with verified releases", async () => {
+  const fresh = [film("Fresh One", "2026-10-01", { genre_ids: [27] }), film("Fresh Two", "2026-03-01", { genre_ids: [27] })];
+  const calls = install({
+    films: [film("The Exorcist", "1973-12-26", { genre_ids: [27] }), ...fresh, film("Future Scare", "2027-05-01", { genre_ids: [27] })],
+    ai: '{"kind":"discover"}\nThe Exorcist|1973\n@2\nFuture Scare|2027\n',
+  });
+  const r = await run("new horror movies");
+  assert.deepEqual(names(r), ["Fresh Two", "Fresh One"]);
+  assert.equal(r.fresh, true);
+  assert.match(calls.ai[0].messages[1].content, /@1 Fresh One \| 2026-10/);
+  assert.doesNotMatch(calls.ai[0].messages[1].content, /Exorcist/);
+});
+
+test("a themed recency search is grounded and topped up by keyword only", async () => {
+  install({
+    films: [film("Vault", "2026-05-01", { keyword_ids: [77] }), film("Unrelated Hit", "2026-06-01")],
+    keywords: { heist: 77 },
+    ai: '{"kind":"discover"}\n',
+  });
+  assert.deepEqual(names(await run("new heist movies")), ["Vault"]);
+});
+
+test("an exact title comes first, followed by its collection", async () => {
+  const parts = [film("Alien", "1979-05-25", { belongs_to_collection: { id: 1 } }), film("Aliens", "1986-07-18"), film("Alien 9", "2028-01-01")];
+  install({
+    films: [film("The Thing", "1982-06-25")],
+    collections: { "Alien Collection": parts },
+    ai: '{"kind":"title","name":"Alien"}\nThe Thing|1982\nAlien|1979\n',
+  });
+  assert.deepEqual(names(await run("alien")), ["Alien", "Aliens", "The Thing"]);
+});
+
+test("a franchise is complete and in release order", async () => {
+  install({
+    films: [],
+    collections: { "Shrek Collection": [film("Shrek 2", "2004-05-19"), film("Shrek", "2001-05-18"), film("Shrek the Third", "2007-05-17")] },
+    ai: '{"kind":"franchise","name":"Shrek"}\nShrek 2|2004\n',
+  });
+  assert.deepEqual(names(await run("shrek movies")), ["Shrek", "Shrek 2", "Shrek the Third"]);
+});
+
+test("a filmography only contains that person's credits, and is completed from TMDB", async () => {
+  const mine = [film("Big", "1988-06-03", { character: "Josh" }), film("Cast Away", "2000-12-22", { character: "Chuck" })];
+  const world = {
+    films: [...mine, film("Heat", "1995-12-15"), film("Tribute Night", "2010-01-01", { character: "Self" })],
+    people: { "Tom Hanks": { cast: [...mine], crew: [] } },
+    ai: '{"kind":"person","people":["Tom Hanks"],"role":"actor"}\nCast Away|2000\nHeat|1995\n',
+  };
+  install(world);
+  assert.deepEqual(names(await run("tom hanks")), ["Cast Away", "Big"]);
+  install({ ...world, ai: world.ai.replace('"actor"', '"actor","narrowed":true') });
+  assert.deepEqual(names(await run("tom hanks stranded alone")), ["Cast Away"]);
+});
+
+test("excluded genres, release years from the model and the 'like' title are enforced", async () => {
+  install({
+    films: [film("Inception", "2010-07-16"), film("Paprika", "2006-11-25", { genre_ids: [16] }), film("Coherence", "2013-09-19"), film("Primer", "2004-10-08")],
+    ai: '{"kind":"discover","like":"Inception","from":2010}\nInception|2010\nPaprika|2006\nCoherence|2013\nPrimer|2004\n',
+  });
+  assert.deepEqual(names(await run("movies like inception")), ["Coherence"]);
+  install({
+    films: [film("Paprika", "2006-11-25", { genre_ids: [16] }), film("Coherence", "2013-09-19")],
+    ai: "Paprika|2006\nCoherence|2013\n",
+  });
+  assert.deepEqual(names(await run("mind-bending, no animation")), ["Coherence"]);
+});
+
+test("a film search leaves the series row empty without calling the model", async () => {
+  const calls = install({ films: [], ai: "" });
+  const r = await runSearch({ config: CONFIG, type: "series", query: "space movies", now: NOW });
+  assert.equal(r.status, "empty");
+  assert.equal(calls.ai.length, 0);
+});
+
+test("a slow model yields the titles it managed to write", async () => {
+  install({
+    films: [film("Heat", "1995-12-15"), film("Ronin", "1998-09-25")],
+    ai: (_body, signal) =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"{}\\nHeat|1995\\nRonin|1998\\nThi"}}]}\n\n'));
+            signal.addEventListener("abort", () => c.error(signal.reason));
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } }
+      ),
+  });
+  const start = Date.now();
+  const r = await run("cool criminals", { timeout: 3 });
+  assert.deepEqual(names(r), ["Heat", "Ronin"]);
+  assert.equal(r.status, "partial");
+  assert.ok(Date.now() - start < 3200);
+});
+
+test("provider trouble: backup model, plain retry, fallback results and clear errors", async () => {
+  const films = [film("Heat", "1995-12-15", { genre_ids: [80] })];
+  let calls = install({ films, ai: (b) => (b.model === "test-model" ? new Response("", { status: 503 }) : "Heat|1995\n") });
+  let r = await run("criminals", { ai: { ...CONFIG.ai, fallbackModel: "backup" } });
+  assert.deepEqual([names(r), r.stats.model], [["Heat"], "backup"]);
+
+  calls = install({ films, ai: (b) => (b.max_tokens ? new Response("", { status: 400 }) : "Heat|1995\n") });
+  r = await run("criminals", { ai: { ...CONFIG.ai, model: "picky" } });
+  assert.deepEqual(names(r), ["Heat"]);
+  assert.equal(calls.ai.length, 2);
+
+  install({ films, ai: () => new Response("", { status: 503 }) });
+  r = await run("crime movies");
+  assert.deepEqual([names(r), r.status], [["Heat"], "degraded"]);
+
+  install({ films, ai: () => new Response("", { status: 402 }) });
+  r = await run("criminals");
+  assert.equal(r.status, "error");
+  assert.match(r.message, /out of credit/);
+
+  install({ films, tmdbStatus: 401, ai: "Heat|1995\n" });
+  r = await run("criminals");
+  assert.match(r.message, /TMDB rejected/);
+});
+
+test("up to 100 results, unique, and the model is stopped once there are enough", async () => {
+  const films = Array.from({ length: 130 }, (_, i) => film(`Unique${i} Story`, "2001-01-01"));
+  install({ films, ai: [...films, ...films].map((f) => `${f.title}|2001`).join("\n") });
+  const r = await run("stories", { results: 100, timeout: 20 });
+  assert.equal(r.metas.length, 100);
+  assert.equal(new Set(r.metas.map((m) => m.id)).size, 100);
+});
+
+test("RPDB posters are used where they exist and fall back to TMDB", async () => {
+  const films = [film("Heat", "1995-12-15"), film("Ronin", "1998-09-25")];
+  install({ films, ai: "Heat|1995\nRonin|1998\n", rpdb: (p) => (p.includes(`tt${1000000 + films[1].id}`) ? 404 : 200) });
+  const r = await run("cool criminals", { posters: { source: "rpdb", key: "t0-abc", style: "poster-default" } });
+  assert.match(r.metas[0].poster, /ratingposterdb\.com\/t0-abc\/imdb\/poster-default\/tt/);
+  assert.match(r.metas[1].poster, /image\.tmdb\.org\/t\/p\/w500/);
+});
