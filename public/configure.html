@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>AI Search for Stremio</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0c0d12; --panel: #15171f; --field: #0f1117; --line: #2a2d3a; --text: #eceef5; --dim: #9aa0b4;
+    --accent: #8b7bff; --accent-ink: #0c0d12; --good: #5fd39a; --bad: #ff8a80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 40px 20px 80px; }
+  header { display: flex; gap: 16px; align-items: center; margin-bottom: 28px; }
+  header img { width: 56px; height: 56px; border-radius: 14px; }
+  h1 { font-size: 1.6rem; margin: 0; line-height: 1.2; }
+  h2 { font-size: 1.05rem; margin: 0 0 4px; }
+  p { margin: 0; color: var(--dim); }
+  section, details.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details[open] > summary { margin-bottom: 12px; }
+  label { display: block; margin-top: 16px; font-weight: 600; font-size: .92rem; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; }
+  label.check input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
+  .hint { font-size: .85rem; color: var(--dim); margin-top: 4px; font-weight: 400; }
+  .hint a { color: inherit; }
+  input:not([type=checkbox]):not([type=range]), select, textarea {
+    width: 100%; margin-top: 6px; padding: 11px 12px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--field); color: var(--text); font: inherit; font-weight: 400; min-width: 0;
+  }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin-top: 10px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  button, .button {
+    border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-weight: 600;
+    padding: 11px 16px; border-radius: 9px; cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  button:hover, .button:hover { border-color: var(--accent); }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.small { padding: 6px 10px; font-size: .85rem; }
+  ul.results { list-style: none; margin: 14px 0 0; padding: 0; font-size: .92rem; }
+  ul.results li { padding: 4px 0; }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+  .home-row { display: grid; grid-template-columns: 1fr 1.6fr auto auto; gap: 8px; align-items: end; }
+  .home-row select { width: auto; }
+  .home-row button { margin-bottom: 1px; }
+  #posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-top: 14px; }
+  #posters img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 8px; background: var(--field); display: block; }
+  #posters figure { margin: 0; font-size: .75rem; color: var(--dim); line-height: 1.3; }
+  #posters figcaption { margin-top: 4px; }
+  #link { font-size: .8rem; font-family: ui-monospace, Menlo, monospace; }
+  [hidden] { display: none !important; }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } .home-row { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/logo.png" alt="">
+    <div>
+      <h1>AI Search for Stremio</h1>
+      <p id="subtitle">Two keys, one install, and it follows your Stremio account to Apple TV.</p>
+    </div>
+  </header>
+
+  <form id="form" autocomplete="off">
+    <section>
+      <h2>AI provider</h2>
+      <p>Any service with an OpenAI-compatible API works.</p>
+      <label>Provider
+        <select id="provider">
+          <option value="openrouter">OpenRouter</option>
+          <option value="openai">OpenAI</option>
+          <option value="gemini">Google Gemini</option>
+          <option value="groq">Groq</option>
+          <option value="custom">Other (enter an address)</option>
+        </select>
+      </label>
+      <label id="baseUrlField" hidden>Base URL
+        <input id="baseUrl" type="url" placeholder="https://api.example.com/v1" spellcheck="false">
+      </label>
+      <label>API key
+        <input id="aiKey" type="password" spellcheck="false">
+      </label>
+      <div class="row">
+        <label>Model
+          <input id="model" list="models" spellcheck="false">
+        </label>
+        <label>Backup model <span class="hint">optional</span>
+          <input id="fallbackModel" list="models" spellcheck="false">
+        </label>
+      </div>
+      <datalist id="models"></datalist>
+      <p class="hint">Pick a small, fast model: speed matters more than depth here. The backup takes over when the first is slow or down.</p>
+      <div class="actions"><button type="button" class="small" id="loadModels">List available models</button><span class="hint" id="modelsNote" role="status"></span></div>
+    </section>
+
+    <section>
+      <h2>TMDB</h2>
+      <p>Checks every title and supplies new releases.</p>
+      <label>API key or read access token
+        <input id="tmdbKey" type="password" spellcheck="false">
+        <span class="hint">Free from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">your TMDB account settings</a>.</span>
+      </label>
+      <label>Language for titles and descriptions
+        <input id="language" list="languages" value="en-US" spellcheck="false">
+      </label>
+      <datalist id="languages"></datalist>
+    </section>
+
+    <section>
+      <h2>Results</h2>
+      <label>Results per row: <output id="resultsOut">50</output>
+        <input id="results" type="range" min="10" max="100" step="5" value="50">
+      </label>
+      <label>Longest wait: <output id="timeoutOut">20</output> seconds
+        <input id="timeout" type="range" min="8" max="45" value="20">
+        <span class="hint">When time runs out you get whatever is ready. Allow 30 seconds or more for 100 results.</span>
+      </label>
+      <label>Your taste <span class="hint">optional</span>
+        <textarea id="taste" rows="2" maxlength="500" placeholder="Slow-burn sci-fi, dry humor, nothing gory"></textarea>
+        <span class="hint">Used to order results. It never overrides what you search for.</span>
+      </label>
+      <label class="check"><input id="adult" type="checkbox"> Include adult titles</label>
+    </section>
+
+    <section>
+      <h2>Posters</h2>
+      <label>Source
+        <select id="posterSource">
+          <option value="tmdb">TMDB</option>
+          <option value="rpdb">RPDB, with rating badges</option>
+          <option value="custom">Other poster service</option>
+        </select>
+      </label>
+      <div class="row" id="rpdbFields" hidden>
+        <label>RPDB key <input id="rpdbKey" type="password" spellcheck="false"></label>
+        <label>Style
+          <select id="rpdbStyle">
+            <option value="poster-default">Default</option>
+            <option value="poster-clean">Clean</option>
+            <option value="poster-imdb">IMDb</option>
+            <option value="poster-rt">Rotten Tomatoes</option>
+            <option value="poster-metacritic">Metacritic</option>
+          </select>
+        </label>
+      </div>
+      <label id="patternField" hidden>Poster address
+        <input id="posterPattern" type="url" placeholder="https://posters.example.com/{imdb_id}.jpg" spellcheck="false">
+      </label>
+    </section>
+
+    <section>
+      <h2>Home screen rows</h2>
+      <p>None by default. Each row you add is a search that refreshes daily.</p>
+      <div id="homeRows"></div>
+      <div class="actions"><button type="button" class="small" id="addRow">Add a row</button></div>
+    </section>
+
+    <details class="panel">
+      <summary>Advanced</summary>
+      <div class="row">
+        <label>Thinking
+          <select id="reasoning">
+            <option value="auto">As little as possible (fastest)</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
+        <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" placeholder="Model default"></label>
+        <label>Output limit, tokens <input id="maxTokens" type="number" min="500" max="64000" step="500" placeholder="8000"></label>
+      </div>
+      <label class="check"><input id="fast" type="checkbox" checked> <span>Prefer the fastest host on OpenRouter<span class="hint" style="display:block">May cost slightly more than the cheapest one.</span></span></label>
+      <label>Extra headers, as JSON <textarea id="headers" rows="2" spellcheck="false" placeholder='{"X-Title": "Stremio"}'></textarea></label>
+      <label>Extra request fields, as JSON <textarea id="body" rows="2" spellcheck="false" placeholder='{"provider": {"only": ["openai"]}}'></textarea></label>
+    </details>
+
+    <div class="actions">
+      <button type="submit" class="primary" id="save">Create install link</button>
+      <button type="button" id="test">Test connections</button>
+    </div>
+    <ul class="results" id="messages" role="status"></ul>
+  </form>
+
+  <section id="install" hidden>
+    <h2>Install</h2>
+    <p>Open this on a computer or phone signed in to your Stremio account. Apple TV picks it up from the same account.</p>
+    <div class="actions">
+      <a class="button primary" id="open">Install in Stremio</a>
+      <button type="button" id="copy">Copy link</button>
+    </div>
+    <label>Install link <input id="link" readonly></label>
+    <p class="hint">Keep this link private. Anyone who has it can search using your keys.</p>
+
+    <label>Try a search
+      <input id="query" placeholder="new sci-fi movies">
+    </label>
+    <div class="actions">
+      <button type="button" class="small" data-try="movie">Search movies</button>
+      <button type="button" class="small" data-try="series">Search series</button>
+      <span class="hint" id="tryNote" role="status"></span>
+    </div>
+    <div id="posters"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SUGGESTED = {
+  openrouter: ["openai/gpt-6-luna", "google/gemini-3.5-flash-lite"],
+  openai: ["gpt-6-luna", ""], gemini: ["gemini-3.5-flash-lite", ""], groq: ["", ""], custom: ["", ""],
+};
+const LANGUAGES = ["en-US","en-GB","en-AU","es-ES","es-MX","fr-FR","fr-CA","de-DE","it-IT","pt-BR","pt-PT","nl-NL","sv-SE","nb-NO","da-DK","fi-FI","pl-PL","cs-CZ","hu-HU","ro-RO","tr-TR","el-GR","ru-RU","uk-UA","he-IL","ar-SA","hi-IN","ta-IN","te-IN","ml-IN","th-TH","vi-VN","id-ID","ja-JP","ko-KR","zh-CN","zh-TW"];
+const token = location.pathname.match(/^\/([\w-]{40,})\/configure/)?.[1] || null;
+let manifestUrl = "";
+
+const element = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+$("languages").append(...LANGUAGES.map((code) => element("option", { value: code, label: languageNames.of(code) })));
+
+async function action(name, payload = {}) {
+  const res = await fetch(`/actions/${name}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, ...payload }),
+  });
+  const data = await res.json().catch(() => ({ error: "The server did not answer properly." }));
+  if (!res.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+
+function showMessages(items) {
+  $("messages").replaceChildren(...items.map(([ok, text]) => element("li", { className: ok ? "good" : "bad", textContent: `${ok ? "✓" : "✕"} ${text}` })));
+}
+
+async function busy(button, label, task) {
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = label;
+  try { await task(); }
+  catch (error) { showMessages([[false, error.message]]); }
+  finally { button.disabled = false; button.textContent = original; }
+}
+
+function addHomeRow(row = { title: "", query: "", type: "movie" }) {
+  const type = element("select", { ariaLabel: "Type" }, new Option("Movies", "movie"), new Option("Series", "series"));
+  type.value = row.type;
+  const node = element("div", { className: "home-row" },
+    element("label", { textContent: "Name" }, element("input", { value: row.title, placeholder: "Hidden gems", maxLength: 60 })),
+    element("label", { textContent: "Search" }, element("input", { value: row.query, placeholder: "underrated thrillers", maxLength: 300 })),
+    type,
+    element("button", { type: "button", className: "small", textContent: "Remove", onclick: () => node.remove() }));
+  $("homeRows").append(node);
+}
+
+function refreshVisibility() {
+  $("baseUrlField").hidden = $("provider").value !== "custom";
+  $("rpdbFields").hidden = $("posterSource").value !== "rpdb";
+  $("patternField").hidden = $("posterSource").value !== "custom";
+  $("resultsOut").value = $("results").value;
+  $("timeoutOut").value = $("timeout").value;
+}
+
+function readForm() {
+  return {
+    ai: {
+      provider: $("provider").value, baseUrl: $("baseUrl").value, key: $("aiKey").value, model: $("model").value,
+      fallbackModel: $("fallbackModel").value, reasoning: $("reasoning").value, temperature: $("temperature").value,
+      maxTokens: $("maxTokens").value, fast: $("fast").checked, headers: $("headers").value, body: $("body").value,
+    },
+    tmdb: { key: $("tmdbKey").value, language: $("language").value.trim() },
+    posters: { source: $("posterSource").value, key: $("rpdbKey").value, style: $("rpdbStyle").value, pattern: $("posterPattern").value },
+    results: $("results").value, timeout: $("timeout").value, adult: $("adult").checked, taste: $("taste").value,
+    home: [...$("homeRows").children].map((row) => {
+      const [title, query] = row.querySelectorAll("input");
+      return { title: title.value, query: query.value, type: row.querySelector("select").value };
+    }),
+  };
+}
+
+function fillForm(config) {
+  const saved = (has) => (has ? "Saved. Leave blank to keep it." : "");
+  $("provider").value = config.ai.provider;
+  $("baseUrl").value = config.ai.baseUrl;
+  $("aiKey").placeholder = saved(config.ai.hasKey);
+  $("model").value = config.ai.model;
+  $("fallbackModel").value = config.ai.fallbackModel || "";
+  $("reasoning").value = config.ai.reasoning;
+  $("temperature").value = config.ai.temperature ?? "";
+  $("maxTokens").value = config.ai.maxTokens;
+  $("fast").checked = config.ai.fast;
+  if (config.ai.hasHeaders) $("headers").placeholder = "Saved. Leave blank to keep them, or enter {} to remove them.";
+  $("body").value = config.ai.body ? JSON.stringify(config.ai.body) : "";
+  $("tmdbKey").placeholder = saved(config.tmdb.hasKey);
+  $("language").value = config.tmdb.language;
+  $("posterSource").value = config.posters.source;
+  $("rpdbKey").placeholder = saved(config.posters.hasKey);
+  if (config.posters.style) $("rpdbStyle").value = config.posters.style;
+  $("posterPattern").value = config.posters.pattern || "";
+  $("results").value = config.results;
+  $("timeout").value = config.timeout;
+  $("adult").checked = config.adult;
+  $("taste").value = config.taste || "";
+  config.home.forEach(addHomeRow);
+}
+
+function applySuggestion() {
+  const all = Object.values(SUGGESTED).flat();
+  const [model, backup] = SUGGESTED[$("provider").value];
+  if (!$("model").value || all.includes($("model").value)) $("model").value = model;
+  if (!$("fallbackModel").value || all.includes($("fallbackModel").value)) $("fallbackModel").value = backup;
+  $("models").replaceChildren();
+  $("modelsNote").textContent = "";
+}
+
+$("provider").addEventListener("change", applySuggestion);
+$("form").addEventListener("input", refreshVisibility);
+$("addRow").addEventListener("click", () => addHomeRow());
+
+$("loadModels").addEventListener("click", (event) => busy(event.target, "Loading…", async () => {
+  const { models } = await action("models", { config: readForm() });
+  $("models").replaceChildren(...models.map((id) => element("option", { value: id })));
+  $("modelsNote").textContent = `${models.length} models. Type in the model box to filter them.`;
+}));
+
+$("test").addEventListener("click", (event) => busy(event.target, "Testing…", async () => {
+  showMessages([]);
+  const result = await action("test", { config: readForm() });
+  const rows = [];
+  for (const ai of [result.ai, result.backup].filter(Boolean)) {
+    if (!ai.ok) rows.push([false, ai.message]);
+    else rows.push([ai.understood, `${ai.message} in ${(ai.ms / 1000).toFixed(1)} s${ai.understood ? "" : ", but not in the requested format. Try another model."}`]);
+  }
+  rows.push([result.tmdb.ok, result.tmdb.message]);
+  if (result.posters) rows.push([result.posters.ok, result.posters.message]);
+  showMessages(rows);
+}));
+
+$("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy($("save"), "Creating…", async () => {
+    showMessages([]);
+    const data = await action("encrypt", { config: readForm() });
+    manifestUrl = `${location.origin}/${data.token}/manifest.json`;
+    $("link").value = manifestUrl;
+    $("open").href = manifestUrl.replace(/^https?:/, "stremio:");
+    $("install").hidden = false;
+    $("install").scrollIntoView({ behavior: "smooth" });
+  });
+});
+
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(manifestUrl); $("copy").textContent = "Copied"; }
+  catch { $("link").select(); }
+  setTimeout(() => ($("copy").textContent = "Copy link"), 1500);
+});
+
+for (const button of document.querySelectorAll("[data-try]")) {
+  button.addEventListener("click", () => busy(button, "Searching…", async () => {
+    const query = $("query").value.trim() || $("query").placeholder;
+    $("posters").replaceChildren();
+    $("tryNote").textContent = "";
+    const url = manifestUrl.replace("manifest.json", `catalog/${button.dataset.try}/ai.search/search=${encodeURIComponent(query)}.json?debug`);
+    const data = await (await fetch(url)).json();
+    const seconds = data.stats ? ` in ${(data.stats.ms / 1000).toFixed(1)} s, ${data.stats.unverified} unverifiable titles dropped` : "";
+    $("tryNote").textContent = data.metas.length ? `${data.metas.length} results${seconds}.` : "No results.";
+    $("posters").append(...data.metas.map((meta) => element("figure", {},
+      element("img", { src: meta.poster, alt: "", loading: "lazy" }),
+      element("figcaption", { textContent: `${meta.name} ${meta.releaseInfo ? `(${meta.releaseInfo})` : ""}` }))));
+  }));
+}
+
+applySuggestion();
+refreshVisibility();
+if (token) {
+  $("save").textContent = "Create updated link";
+  $("subtitle").textContent = "Editing an existing install. Remove the old one from Stremio after installing the new link.";
+  action("load").then(({ config }) => { fillForm(config); refreshVisibility(); }, (error) => showMessages([[false, error.message]]));
+}
+</script>
+</body>
+</html>

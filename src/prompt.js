@@ -33,7 +33,8 @@ Omit fields that do not apply.
 
 RESULTS
 - Understand intent, not keywords. Fix typos. For a described plot, put the title they are trying to remember first.
-- Every line must satisfy every condition in the search. Never pad with loose matches; stop when good ones run out.
+- Every line must satisfy every condition in the search, including tone and how famous the title is. Never list a title twice.
+- A full screen is welcome: broad searches deserve 40 or more lines, and a single title or described plot should be followed by 20 or more titles in the same spirit. But stop as soon as you would only be adding loose matches.
 - Order by how glad this person would be to see it. The first ten matter most.
 - After the obvious picks, range widely: lesser-known gems, other countries, other eras, unless the search rules them out. No more than two entries from one franchise unless they asked for it.
 - title: that title first, then its sequels and prequels, then the closest matches in spirit. franchise: release order. person: best known first.

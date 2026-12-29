@@ -66,11 +66,14 @@ export function normalizeText(value) {
 export function titleKey(value) {
   return normalizeText(value)
     .replace(/&/g, " and ")
-    .replace(/'/g, "")
+    .replace(/['.]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .replace(/^(the|a|an) /, "")
     .trim();
 }
+
+/** Same title, also when words are joined: "spiderman" is "Spider-Man". */
+export const sameKey = (a, b) => !!a && a.replaceAll(" ", "") === b.replaceAll(" ", "");
 
 export const isoDate = (date) => date.toISOString().slice(0, 10);
 

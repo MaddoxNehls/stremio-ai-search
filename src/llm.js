@@ -9,25 +9,28 @@ export class LlmError extends Error {
   }
 }
 
-// Optional fields a model has already refused; remembered while the instance is warm.
-const plainModels = new Set();
+/**
+ * Ranking titles needs little deliberation, and hidden thinking is the main
+ * source of delay, so "auto" asks for none. Some models refuse that, and some
+ * refuse optional fields altogether, so each refusal moves one step down. The
+ * step that worked is remembered while the instance is warm.
+ */
+const PLAIN = "plain";
+const stepsFor = (ai) => (ai.reasoning === "auto" ? ["none", "minimal", PLAIN] : [ai.reasoning, PLAIN]);
+const workingStep = new Map();
 
 const isOpenRouter = (baseUrl) => new URL(baseUrl).hostname.endsWith("openrouter.ai");
 const isOpenAI = (baseUrl) => new URL(baseUrl).hostname === "api.openai.com";
 
-export function buildRequestBody(ai, model, messages) {
+export function buildRequestBody(ai, model, messages, effort) {
   const body = { model, messages, stream: true };
-  if (!plainModels.has(`${ai.baseUrl} ${model}`)) {
+  if (effort !== PLAIN) {
     body[isOpenAI(ai.baseUrl) ? "max_completion_tokens" : "max_tokens"] = ai.maxTokens;
     if (ai.temperature !== undefined) body.temperature = ai.temperature;
-    if (isOpenRouter(ai.baseUrl)) {
-      // Ranking titles needs little deliberation, and hidden thinking is the main source of delay.
-      body.reasoning = { effort: ai.reasoning === "auto" ? "minimal" : ai.reasoning };
-      if (ai.fast) body.provider = { sort: "throughput" };
-    } else if (ai.reasoning !== "auto") {
-      body.reasoning_effort = ai.reasoning;
-    }
+    if (isOpenRouter(ai.baseUrl)) body.reasoning = { effort };
+    else body.reasoning_effort = effort;
   }
+  if (isOpenRouter(ai.baseUrl) && ai.fast) body.provider = { sort: "throughput" };
   return { ...body, ...ai.body };
 }
 
@@ -53,24 +56,23 @@ export function explainStatus(status, model) {
 }
 
 async function open(ai, model, messages, signal) {
-  const url = `${ai.baseUrl}/chat/completions`;
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, {
+  const steps = stepsFor(ai);
+  const id = `${ai.baseUrl} ${model} ${ai.reasoning}`;
+  for (let step = workingStep.get(id) || 0; ; step++) {
+    const res = await fetch(`${ai.baseUrl}/chat/completions`, {
       method: "POST",
       headers: buildHeaders(ai),
-      body: JSON.stringify(buildRequestBody(ai, model, messages)),
+      body: JSON.stringify(buildRequestBody(ai, model, messages, steps[step])),
       redirect: "error",
       signal,
     });
-    if (res.ok) return res;
-    await res.body?.cancel();
-    // Providers disagree about optional fields. On a refusal, retry once without them.
-    const id = `${ai.baseUrl} ${model}`;
-    if ((res.status === 400 || res.status === 422) && attempt === 0 && !plainModels.has(id)) {
-      plainModels.add(id);
-      continue;
+    if (res.ok) {
+      workingStep.set(id, step);
+      return res;
     }
-    throw new LlmError(explainStatus(res.status, model), res.status);
+    await res.body?.cancel();
+    const refused = res.status === 400 || res.status === 422;
+    if (!refused || step >= steps.length - 1) throw new LlmError(explainStatus(res.status, model), res.status);
   }
 }
 

@@ -1,10 +1,9 @@
 import { LruCache } from "./cache.js";
-import { titleKey } from "./query.js";
+import { sameKey, titleKey } from "./query.js";
 
 const BASE = "https://api.themoviedb.org/3";
 const HOUR = 3_600_000;
 const cache = new LruCache({ max: 6000, ttlMs: 12 * HOUR });
-const inFlight = new Map();
 
 // TMDB allows roughly 40 requests a second per IP address.
 const RATE = { perSecond: 40, tokens: 40, last: Date.now() };
@@ -68,8 +67,11 @@ export const displayTitle = (item) => item.title || item.name || "";
 
 /** True when a search result is the title the query or the model named. */
 export function isSameTitle(item, key) {
-  return [item.title, item.name, item.original_title, item.original_name].some((t) => t && titleKey(t) === key);
+  return [item.title, item.name, item.original_title, item.original_name].some((t) => sameKey(titleKey(t), key));
 }
+
+// "Dune" for "Dune: Part One", "Birdman" for "Birdman or (The Unexpected ...)".
+const mainTitle = (title) => titleKey(title.split(/:|\(| [-–] /)[0]).replace(/ or$/, "");
 
 /**
  * Picks the result that really is "title (year)", or null. TMDB always returns
@@ -89,10 +91,8 @@ export function pickMatch(results, title, year) {
       if (gap <= 1) score = 100 - gap * 10;
       else if (gap <= 3 && votes >= 50) score = 60 - gap;
     } else if (gap <= 1 && votes >= 20) {
-      // Subtitles come and go: "Birdman" and "Birdman or (The Unexpected Virtue of Ignorance)".
-      const other = titleKey(displayTitle(item));
-      const [short, long] = key.length < other.length ? [key, other] : [other, key];
-      if (short.length >= 5 && long.startsWith(`${short} `)) score = 40 - gap * 10;
+      const other = displayTitle(item);
+      if (sameKey(mainTitle(title), titleKey(other)) || sameKey(key, mainTitle(other))) score = 40 - gap * 10;
     }
     if (score) score += Math.min(9, Math.log10(votes + 1) * 2);
     if (score > (best?.score || 0)) best = { item, score };
@@ -110,22 +110,18 @@ export function createTmdb({ key, language, adult = false, signal }) {
     const cacheKey = `${path}?${query}`;
     const hit = cache.get(cacheKey);
     if (hit) return Promise.resolve(hit);
-    // Shared only within one search: requests carry that search's abort signal.
-    const flightKey = signal ? null : cacheKey;
-    if (flightKey && inFlight.has(flightKey)) return inFlight.get(flightKey);
     if (!bearer) query.set("api_key", key);
-    const promise = request(`${BASE}${path}?${query}`, headers, signal)
-      .then((data) => {
-        cache.set(cacheKey, data, ttlMs);
-        return data;
-      })
-      .finally(() => flightKey && inFlight.delete(flightKey));
-    if (flightKey) inFlight.set(flightKey, promise);
-    return promise;
+    return request(`${BASE}${path}?${query}`, headers, signal).then((data) => {
+      cache.set(cacheKey, data, ttlMs);
+      return data;
+    });
   }
 
   const list = (path, params, ttlMs) => get(path, params, ttlMs).then((data) => data.results || []);
   const includeAdult = String(adult);
+  // Models answer with English titles, so those are matched against the English
+  // index. Details, which are what gets shown, use the viewer's language.
+  const english = { language: "en-US" };
 
   const api = {
     get,
@@ -143,15 +139,15 @@ export function createTmdb({ key, language, adult = false, signal }) {
       if (year) {
         // For movies `year` also covers festival and regional releases.
         const param = type === "movie" ? "year" : "first_air_date_year";
-        const match = pickMatch(await api.search(type, title, { [param]: year }), title, year);
+        const match = pickMatch(await api.search(type, title, { ...english, [param]: year }), title, year);
         if (match) return match;
       }
-      return pickMatch(await api.search(type, title), title, year);
+      return pickMatch(await api.search(type, title, english), title, year);
     },
 
     async findCollection(name) {
       const key = titleKey(name).replace(/ (franchise|collection|saga|series|movies|films)$/, "");
-      const results = await list("/search/collection", { query: key });
+      const results = await list("/search/collection", { query: key, ...english });
       const strip = (c) => titleKey(c.name).replace(/ (collection|saga|series|trilogy)$/, "");
       const match = results.find((c) => strip(c) === key);
       return match ? api.collection(match.id) : [];
@@ -164,7 +160,7 @@ export function createTmdb({ key, language, adult = false, signal }) {
       const exact = people.filter((p) => titleKey(p.name) === key);
       const person = (exact.length ? exact : people).sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
       if (!person) return null;
-      const data = await get(`/person/${person.id}/${type === "movie" ? "movie" : "tv"}_credits`);
+      const data = await get(`/person/${person.id}/${type === "movie" ? "movie" : "tv"}_credits`, english);
       const acting = role === "actor" || (role !== "director" && role !== "writer" && person.known_for_department === "Acting");
       const jobs = {
         director: /^(Director|Co-Director|Series Director|Creator)$/,

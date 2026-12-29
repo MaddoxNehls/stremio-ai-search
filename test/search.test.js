@@ -113,7 +113,7 @@ test("a slow model yields the titles it managed to write", async () => {
   assert.ok(Date.now() - start < 3200);
 });
 
-test("provider trouble: backup model, plain retry, fallback results and clear errors", async () => {
+test("provider trouble: backup model, simpler retries, fallback results and clear errors", async () => {
   const films = [film("Heat", "1995-12-15", { genre_ids: [80] })];
   let calls = install({ films, ai: (b) => (b.model === "test-model" ? new Response("", { status: 503 }) : "Heat|1995\n") });
   let r = await run("criminals", { ai: { ...CONFIG.ai, fallbackModel: "backup" } });
@@ -122,7 +122,9 @@ test("provider trouble: backup model, plain retry, fallback results and clear er
   calls = install({ films, ai: (b) => (b.max_tokens ? new Response("", { status: 400 }) : "Heat|1995\n") });
   r = await run("criminals", { ai: { ...CONFIG.ai, model: "picky" } });
   assert.deepEqual(names(r), ["Heat"]);
-  assert.equal(calls.ai.length, 2);
+  assert.deepEqual(calls.ai.map((b) => b.reasoning_effort), ["none", "minimal", undefined]);
+  await run("other criminals", { ai: { ...CONFIG.ai, model: "picky" } });
+  assert.equal(calls.ai.length, 4, "the accepted form is remembered");
 
   install({ films, ai: () => new Response("", { status: 503 }) });
   r = await run("crime movies");
