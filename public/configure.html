@@ -120,15 +120,15 @@
       <label>Results per row: <output id="resultsOut">50</output>
         <input id="results" type="range" min="10" max="100" step="5" value="50">
       </label>
-      <label>Longest wait: <output id="timeoutOut">20</output> seconds
-        <input id="timeout" type="range" min="8" max="45" value="20">
-        <span class="hint">When time runs out you get whatever is ready. Allow 30 seconds or more for 100 results.</span>
+      <label>Longest wait: <output id="timeoutOut">12</output> seconds
+        <input id="timeout" type="range" min="5" max="45" value="12">
+        <span class="hint">A safety limit, not the usual wait. When it is reached you get whatever is ready. Allow 25 seconds or more for 100 results.</span>
       </label>
       <label>Your taste <span class="hint">optional</span>
         <textarea id="taste" rows="2" maxlength="500" placeholder="Slow-burn sci-fi, dry humor, nothing gory"></textarea>
         <span class="hint">Used to order results. It never overrides what you search for.</span>
       </label>
-      <label class="check"><input id="adult" type="checkbox"> Include adult titles</label>
+      <label class="check"><input id="adult" type="checkbox"> <span>Include adult titles<span class="hint" style="display:block">This means pornography. R-rated and TV-MA titles are always included.</span></span></label>
     </section>
 
     <section>

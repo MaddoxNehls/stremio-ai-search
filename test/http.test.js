@@ -73,7 +73,7 @@ test("configuration input is validated", async () => {
     assert.equal(res.status, 400, baseUrl);
   }
   const wild = normalizeConfig({ ...FORM, results: 5000, timeout: "x", ai: { ...FORM.ai, temperature: "0.7", maxTokens: "" } });
-  assert.deepEqual([wild.results, wild.timeout, wild.ai.temperature, wild.ai.maxTokens], [100, 20, 0.7, 8000]);
+  assert.deepEqual([wild.results, wild.timeout, wild.ai.temperature, wild.ai.maxTokens], [100, 12, 0.7, 8000]);
   assert.equal(normalizeConfig(FORM).ai.temperature, undefined);
   assert.throws(() => normalizeConfig({ ...FORM, ai: { ...FORM.ai, headers: "{bad" } }), /valid JSON/);
   assert.equal((await post("/actions/encrypt", {})).status, 400);

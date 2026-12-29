@@ -12,7 +12,7 @@ const MAX_TOKEN_LENGTH = 6000;
 
 export const LIMITS = {
   results: { min: 10, max: 100, default: 50 },
-  timeout: { min: 8, max: 45, default: 20 },
+  timeout: { min: 5, max: 45, default: 12 },
   homeRows: 8,
 };
 
