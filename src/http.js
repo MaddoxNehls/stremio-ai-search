@@ -179,7 +179,9 @@ async function askQuestion(request, { config, tmdb }) {
   });
   const started = Date.now();
   // The question itself is private and stays out of the logs.
-  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, ...info, ms: Date.now() - started }));
+  // `heard` is only when dictated text changed and how long it was, to tune how soon the TV's keyboard closes.
+  const heard = /^[\d m|-]{1,1500}$/.test(input.heard || "") ? input.heard : undefined;
+  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, heard, ...info, ms: Date.now() - started }));
   return new Response(answer({ config, messages, signal: request.signal, onDone }), {
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Referrer-Policy": "no-referrer" },
   });
