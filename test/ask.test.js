@@ -131,3 +131,39 @@ test("an account that may not search the web still gets an answer", async () => 
   assert.equal((await lines(res))[0].text, "Yes.");
   assert.equal(bodies.at(-1).tools, undefined);
 });
+
+test("a TV gets its link with a code typed on the phone, once per code", async () => {
+  world();
+  const token = encryptConfig(config());
+  const post = (path, body) => handle(new Request(ORIGIN + path, { method: "POST", body: JSON.stringify(body) }));
+  const { code, secret } = await (await post("/pair")).json();
+  assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
+  assert.deepEqual(await get(`/pair/${secret}`), { token: null });
+  assert.equal((await post(`/${token}/ask/pair`, { code: "AAAAAA" })).status, 404);
+  const typed = `${code.slice(0, 3)} ${code.slice(3)}`.toLowerCase();
+  assert.equal((await post(`/${token}/ask/pair`, { code: typed })).status, 200);
+  assert.deepEqual(await get(`/pair/${secret}`), { token });
+  assert.equal((await post(`/${token}/ask/pair`, { code })).status, 404);
+  assert.deepEqual(await get(`/pair/${"x".repeat(32)}`), { token: null });
+  assert.equal((await post("/nonsense/ask/pair", { code })).status, 404);
+});
+
+test("a question from the TV carries the minute and what was just said", async () => {
+  const calls = world("He means the machine.");
+  const token = encryptConfig(config());
+  const ask = async (extra) => {
+    const res = await handle(new Request(`${ORIGIN}/${token}/ask/question`, { method: "POST", body: JSON.stringify({ question: "What does he mean?", type: "movie", id: "tt0482571", tv: true, position: 61.7, ...extra }) }));
+    assert.equal((await lines(res)).at(-1).done, true);
+    return calls.ai.at(-1).messages[0].content;
+  };
+  const said = Array.from({ length: 2000 }, (_, i) => `Line ${i}`).join("\n");
+  const short = await ask({ dialogue: said });
+  assert.match(short, /61 minutes into it/);
+  assert.match(short, /\nLine 1999\n/);
+  assert.doesNotMatch(short, /\nLine 0\n/);
+  assert.match(short, /at most 45 words/);
+  const recap = await ask({ dialogue: said, recap: true });
+  assert.match(recap, /\nLine 0\n/);
+  assert.match(recap, /caught up/);
+  assert.doesNotMatch(await ask({}), /DIALOGUE of|DIALOGUE from/);
+});

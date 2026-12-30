@@ -3,6 +3,7 @@ import { ConfigError, decryptConfig, encryptConfig, LIMITS, mergeSavedSecrets, n
 import { explainStatus, LlmError, streamLines } from "./llm.js";
 import { buildManifest, VERSION } from "./manifest.js";
 import { openMemory } from "./memory.js";
+import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
 import { describe, describePerson, householdOf, noteStarted, parseVideoId, whatIsPlaying } from "./watching.js";
@@ -133,6 +134,29 @@ const asks = {
   },
 };
 
+const MAX_LINES = 60_000; // all of a long film's dialogue
+const RECENT_LINES = 9000; // about the last ten minutes
+
+/** What was said so far, whole lines only, newest kept. */
+function dialogueFrom(value, max) {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/[^\S\n]+/g, " ").replace(/"{3,}/g, '"').trim();
+  if (text.length <= max) return text;
+  const end = text.slice(-max);
+  return end.slice(end.indexOf("\n") + 1);
+}
+
+/** For a player that knows a title only by name. */
+async function findByName(tmdb, { type, name, year, season, episode }) {
+  const query = clip(name, 200);
+  if (!query || (type !== "movie" && type !== "series")) return null;
+  const when = /^\d{4}$/.test(String(year)) ? String(year) : undefined;
+  const series = type === "series";
+  const data = await tmdb.get(series ? "/search/tv" : "/search/movie", { query, ...(when && !series && { year: when }) });
+  const found = data.results?.[0];
+  return found ? parseVideoId(type, `tmdb:${found.id}${series ? `:${Number(season)}:${Number(episode)}` : ""}`) : null;
+}
+
 async function askQuestion(request, { config, tmdb }) {
   let input;
   try {
@@ -142,17 +166,20 @@ async function askQuestion(request, { config, tmdb }) {
   }
   const question = clip(input?.question, 500);
   if (!question) return json({ error: "Ask something first." }, { status: 400 });
-  const video = parseVideoId(input.type, input.id);
+  const video = parseVideoId(input.type, input.id) || (await findByName(tmdb, input).catch(() => null));
+  const recap = input.recap === true;
+  const position = typeof input.position === "number" && input.position >= 0 && input.position < 1000 ? input.position : undefined;
   const watching = video && (await describe(tmdb, video).catch(() => null));
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
   const messages = buildQuestion({
     watching, question, history, spoilers: input.spoilers === true, startedAt: Number(input.startedAt) || null,
-    about: clip(input.about, 100), today: new Date().toISOString().slice(0, 10),
+    about: clip(input.about, 100), position, recap, tv: input.tv === true,
+    dialogue: dialogueFrom(input.dialogue, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
   const started = Date.now();
   // The question itself is private and stays out of the logs.
-  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, ...info, ms: Date.now() - started }));
+  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, ...info, ms: Date.now() - started }));
   return new Response(answer({ config, messages, signal: request.signal, onDone }), {
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Referrer-Policy": "no-referrer" },
   });
@@ -166,6 +193,12 @@ async function ask(request, { token, name, url }) {
   if (name === "question") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
     return await askQuestion(request, { config, tmdb });
+  }
+  if (name === "pair") {
+    if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+    const { code } = await request.json().catch(() => ({}));
+    if (await finishPairing({ code, token, memory })) return json({ ok: true });
+    return json({ error: "No TV shows that code. Check it, or get a new one on the TV." }, { status: 404 });
   }
   if (!Object.hasOwn(asks, name)) return json({ error: "Not found" }, { status: 404 });
   try {
@@ -277,6 +310,10 @@ export async function handle(request) {
       return await runAction(parts[1], request);
     }
     if (parts[1] === "ask" && parts.length === 3) return await ask(request, { token: parts[0], name: parts[2], url });
+    if (parts[0] === "pair" && parts.length === 1) {
+      if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+      return json(startPairing(openMemory()));
+    }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Not found" }, { status: 404 });
     if (parts.length === 1 && parts[0] === "health") {
       const memory = openMemory();
@@ -289,6 +326,7 @@ export async function handle(request) {
         runtimeCache: !memory.available ? "none" : remembered ? "working" : "empty",
       });
     }
+    if (parts[0] === "pair" && parts.length === 2) return json({ token: await pairedLink({ secret: parts[1], memory: openMemory() }) });
     if (parts.length === 1 && parts[0] === "manifest.json") return json(buildManifest(origin, null), { cache: cacheFor(HOUR, HOUR) });
     if (parts.length === 2 && parts[1] === "manifest.json") {
       const config = decryptConfig(parts[0]);
