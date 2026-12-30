@@ -8,7 +8,7 @@ import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
 import { TV_APP } from "./tv-app.js";
-import { creditsOf, describe, describePerson, householdOf, noteStarted, parseVideoId, whatIsPlaying } from "./watching.js";
+import { creditsOf, describe, describePerson, householdOf, noteStarted, parseVideoId, releaseOf, whatIsPlaying } from "./watching.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -112,6 +112,10 @@ const asks = {
     return { scenes: await creditsOf(tmdb, parseVideoId(params.get("type"), params.get("id"))) };
   },
 
+  async release({ tmdb, params }) {
+    return { release: await releaseOf(tmdb, parseVideoId(params.get("type"), params.get("id"))) };
+  },
+
   async search({ config, tmdb, params }) {
     const query = clip(params.get("q"), 100);
     if (query.length < 2) return { results: [] };
@@ -197,7 +201,7 @@ async function askQuestion(request, { config, tmdb }) {
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
   // A TV that can be controlled sends every line with its time; the answer still only gets what was said so far.
-  const player = browsing ? { browsing } : readPlayer(input.player);
+  const player = browsing ? { browsing, build: Number(input.build) || 0 } : readPlayer(input.player);
   const script = player && !browsing ? readScript(input.script) : [];
   const at = (position || 0) * 60;
   const said = script.length ? script.filter((line) => line.at <= at + 1).map((line) => line.text).join("\n") : input.dialogue;

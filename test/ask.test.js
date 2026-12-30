@@ -5,7 +5,7 @@ import { buildQuestion, modelFor } from "../src/ask.js";
 import { checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
 import { encryptConfig } from "../src/config.js";
 import { handle } from "../src/http.js";
-import { extraScenesOf, noteStarted, parseVideoId, plainCharacter, whatIsPlaying } from "../src/watching.js";
+import { extraScenesOf, noteStarted, parseVideoId, plainCharacter, releaseDates, whatIsPlaying } from "../src/watching.js";
 
 const ORIGIN = "https://addon.test";
 const none = { get: async () => undefined, set() {} };
@@ -218,6 +218,16 @@ test("actions: times, limits and odd replies", () => {
   assert.deepEqual(readReply('```json\n{"do":[{"a":"pause"}]}\n```', p), { actions: [{ a: "pause" }], asked: 1, text: "" });
   assert.deepEqual(readReply('{"do":[{"a":"open","text":"a } b"}]} ok', p), { actions: [{ a: "open", text: "a } b" }], asked: 1, text: "ok" });
   assert.equal(readReply("Yes {maybe}.", p).text, "Yes {maybe}.");
+});
+
+test("a film's home release is the first after cinemas, at home and anywhere", () => {
+  const on = (iso_3166_1, ...dates) => ({ iso_3166_1, release_dates: dates.map(([type, day]) => ({ type, release_date: `${day}T00:00:00.000Z` })) });
+  assert.deepEqual(
+    releaseDates({ results: [on("US", [1, "2026-12-01"], [3, "2026-12-18"], [4, "2027-03-02"]), on("FR", [4, "2027-02-20"]), on("DE", [5, "2006-01-01"])] }),
+    { cinema: "2026-12-18", home: "2027-03-02", anywhere: "2027-02-20" }
+  );
+  assert.deepEqual(releaseDates({ results: [on("US", [3, "2026-12-18"])] }), { cinema: "2026-12-18", home: null, anywhere: null });
+  assert.deepEqual(releaseDates({}), { cinema: null, home: null, anywhere: null });
 });
 
 test("extra scenes come from TMDB's keywords", () => {

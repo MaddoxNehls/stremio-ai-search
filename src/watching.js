@@ -141,6 +141,34 @@ export async function creditsOf(tmdb, video) {
   return id ? extraScenesOf(await tmdb.get(`/movie/${id}/keywords`)) : null;
 }
 
+// TMDB's kinds of release: 1 premiere, 2 and 3 cinema, 4 digital, 5 disc, 6 television.
+const CINEMA = [2, 3];
+const HOME = [4, 5, 6];
+
+/**
+ * When a film reaches cinemas and homes: `home` is the viewer's own country,
+ * `anywhere` the first country of all, as that is when good copies turn up.
+ */
+export function releaseDates(data, country = "US") {
+  const dates = (kinds, only) =>
+    (data?.results || [])
+      .filter((r) => !only || r.iso_3166_1 === only)
+      .flatMap((r) => r.release_dates || [])
+      .filter((d) => kinds.includes(d.type) && /^\d{4}-\d\d-\d\d/.test(d.release_date || ""))
+      .map((d) => d.release_date.slice(0, 10))
+      .sort();
+  const cinema = dates(CINEMA, country)[0] || dates(CINEMA)[0] || null;
+  // Some countries list an old disc or a television date typed in wrong.
+  const after = (list) => list.find((d) => !cinema || d >= cinema) || null;
+  return { cinema, home: after(dates(HOME, country)), anywhere: after(dates(HOME)) };
+}
+
+export async function releaseOf(tmdb, video) {
+  if (video?.type !== "movie") return null;
+  const id = await tmdbIdOf(tmdb, video);
+  return id ? releaseDates(await tmdb.get(`/movie/${id}/release_dates`)) : null;
+}
+
 const age = (from, to) => {
   if (!from || !to) return null;
   const years = Number(to.slice(0, 4)) - Number(from.slice(0, 4)) - (to.slice(5) < from.slice(5) ? 1 : 0);
