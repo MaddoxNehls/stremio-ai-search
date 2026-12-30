@@ -95,7 +95,7 @@ export async function describe(tmdb, video) {
   if (!id) return null;
   const isMovie = video.type === "movie";
   const [title, episode] = await Promise.all([
-    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits" : "aggregate_credits" }),
+    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits,keywords" : "aggregate_credits" }),
     isMovie ? null : tmdb.get(`/tv/${id}/season/${video.season}/episode/${video.episode}`, { append_to_response: "credits" }).catch(() => null),
   ]);
   const regulars = episode?.credits?.cast?.length ? episode.credits.cast : (title.credits || title.aggregate_credits)?.cast || [];
@@ -122,7 +122,23 @@ export async function describe(tmdb, video) {
     writers: by(["Writer", "Screenplay", "Teleplay", "Story", "Novel"]),
     composers: by(["Original Music Composer"]),
     creators: (title.created_by || []).map((c) => c.name),
+    extraScenes: isMovie ? extraScenesOf(title.keywords) : null,
   };
+}
+
+/** Whether something comes during or after the credits, or null when TMDB doesn't say so. */
+export function extraScenesOf(keywords) {
+  const ids = (keywords?.keywords || []).map((k) => k.id);
+  const during = ids.includes(179431); // "duringcreditsstinger"
+  const after = ids.includes(179430); // "aftercreditsstinger"
+  return during || after ? { during, after } : null;
+}
+
+/** The same for the TV's quiet notice, which needs nothing else. */
+export async function creditsOf(tmdb, video) {
+  if (video?.type !== "movie") return null;
+  const id = await tmdbIdOf(tmdb, video);
+  return id ? extraScenesOf(await tmdb.get(`/movie/${id}/keywords`)) : null;
 }
 
 const age = (from, to) => {

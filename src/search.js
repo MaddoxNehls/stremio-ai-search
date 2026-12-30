@@ -14,6 +14,7 @@ const FINISH_MS = 2000; // kept back from the time limit for the last lookups
 const POOL_WAIT_MS = 3000;
 const STRAGGLER_MS = 1500; // how long a well-filled row waits for its last lookups
 const FULL_ENOUGH = 30;
+const MORE_RESULTS = 24; // one more row's worth, small enough for one request
 const TITLE_RESULTS = 24; // a title search wants the title, its series and a few like it
 const MAX_CANDIDATES = 80;
 const HEDGE_MS = 3000; // silence from the model before the backup also starts
@@ -116,12 +117,16 @@ async function toMeta(details, type, config, memory) {
   };
 }
 
-async function search({ config, type, query, daily, now, memory, typing }) {
+/** `seen` is what is on screen already, as { id, name, year }, when someone asks for more. */
+async function search({ config, type, query, daily, now, memory, typing, seen }) {
   const started = Date.now();
   const deadline = started + config.timeout * 1000;
   const today = isoDate(now);
   const analysis = analyzeQuery(query, now);
-  const want = config.results;
+  const want = seen ? MORE_RESULTS : config.results;
+  const seenIds = new Set(seen?.map((s) => s.id));
+  const seenTitles = new Set(seen?.map((s) => `${titleKey(s.name)}|${s.year}`));
+  const isSeen = (item) => !!seen && seenTitles.has(`${titleKey(displayTitle(item))}|${releaseDate(item).slice(0, 4)}`);
   const stats = { model: null, firstTokenMs: null, suggested: 0, unverified: 0, filtered: 0 };
   const done = (metas, status, message) => ({
     metas: metas.slice(0, want),
@@ -171,7 +176,7 @@ async function search({ config, type, query, daily, now, memory, typing }) {
     // --- Is it simply a title? ----------------------------------------------
     // Home rows are descriptions, and "like X" or an exact running time never is one.
     let title = null;
-    if (!daily && !analysis.like && !analysis.length) {
+    if (!daily && !seen && !analysis.like && !analysis.length) {
       const other = type === "movie" ? "series" : "movie";
       const [hits, otherHits] = await Promise.all([titleHits, tmdb.search(other, analysis.text.slice(0, 120)).catch(() => [])]);
       if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
@@ -251,6 +256,7 @@ async function search({ config, type, query, daily, now, memory, typing }) {
     function allowed(item, details) {
       const date = releaseDate(item);
       const window = windowFor();
+      if (isSeen(item)) return false;
       if (!date || (item.adult && !config.adult)) return false;
       if (!window?.upcoming && date > today) return false;
       if (window?.seasons) {
@@ -350,7 +356,7 @@ async function search({ config, type, query, daily, now, memory, typing }) {
         return await streamLines({
           ai: config.ai,
           messages: buildMessages({
-            analysis, type, count: perLane, today, candidates, taste: config.taste, daily, lane: lanes[lane],
+            analysis, type, count: perLane, today, candidates, taste: config.taste, daily, lane: lanes[lane], shown: seen,
           }),
           signal: stopModel.signal,
           // A model that was told to think is expected to be silent for a while.
@@ -386,6 +392,7 @@ async function search({ config, type, query, daily, now, memory, typing }) {
     const add = (entries) => {
       for (const { item, meta } of entries) {
         listedIds.add(item.id);
+        if (seenIds.has(meta.id)) continue;
         if (!list.has(meta.id)) list.set(meta.id, meta);
       }
     };
@@ -413,7 +420,7 @@ async function search({ config, type, query, daily, now, memory, typing }) {
     const topUp = async (items) => {
       // Some titles have no IMDb id or poster, so ask for a few extra.
       const missing = want - list.size;
-      const unused = items.filter((item) => !listedIds.has(item.id));
+      const unused = items.filter((item) => !listedIds.has(item.id) && !isSeen(item));
       if (missing > 0 && unused.length) add(await resolveAll(unused.slice(0, missing + 10)));
     };
     if (kind === "person" && !header.narrowed && !analysis.genres.length) {
@@ -499,6 +506,10 @@ export async function runSearch({ config, type, query: raw, daily = false, now =
   running.set(id, promise);
   return promise;
 }
+
+/** The next titles for a search whose first ones are on screen. Asked for by hand, so it never slows a search down. */
+export const runMore = ({ config, type, query, seen, now = new Date() }) =>
+  search({ config, type, query: query.replace(/\s+/g, " ").trim(), seen, daily: false, now, memory: openMemory(), typing: null });
 
 export function clearResultCache() {
   results.clear();

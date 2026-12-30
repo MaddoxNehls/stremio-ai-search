@@ -60,7 +60,7 @@ const LANES = {
     "Another search is already listing the 25 most obvious answers. Skip those and give the next ones: titles that satisfy every condition just as well but are named less often, including lesser-known, foreign and older or newer ones where the search allows. Being less known never excuses a loose match. Still write line 1.",
 };
 
-export function buildMessages({ analysis, type, count, today, candidates = [], taste, daily, lane }) {
+export function buildMessages({ analysis, type, count, today, candidates = [], taste, daily, lane, shown }) {
   const noun = type === "movie" ? "films" : "TV series";
   const { window } = analysis;
   const lines = [
@@ -81,6 +81,11 @@ export function buildMessages({ analysis, type, count, today, candidates = [], t
   if (taste) lines.push(`This viewer's taste, for ordering and tie-breaks only; the search always wins: ${JSON.stringify(taste)}`);
   if (daily) lines.push(`This is a home screen row that changes daily. Favor variety over the usual picks. Variation seed: ${today}.`);
   if (lane) lines.push(LANES[lane]);
+  if (shown?.length) {
+    lines.push(
+      `They have seen the first results and asked for more. Still write line 1, then give ONLY titles that are not in this list, best first. If the search names one title, give more in the same spirit. ALREADY SHOWN: ${shown.map((s) => `${s.name}${s.year ? ` (${s.year})` : ""}`).join("; ")}`
+    );
+  }
   if (candidates.length) {
     lines.push(
       "",

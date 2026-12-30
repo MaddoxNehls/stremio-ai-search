@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, film, install } from "./fakes.js";
-import { runSearch } from "../src/search.js";
+import { runMore, runSearch } from "../src/search.js";
 
 const NOW = new Date("2026-12-29T12:00:00Z");
 const run = (query, config = {}) => runSearch({ config: { ...CONFIG, ...config }, type: "movie", query, now: NOW });
@@ -244,4 +244,14 @@ test("Vercel's Runtime Cache is used when present and never required", async () 
   } finally {
     delete globalThis[key];
   }
+});
+
+test("more results leave out what is on screen, even for a title the search knows by itself", async () => {
+  const films = [film("Heat", "1995-12-15"), film("Ronin", "1998-09-25"), film("Thief", "1981-03-27")];
+  const calls = install({ films, ai: '{"kind":"title","name":"Heat"}\nHeat|1995\nRonin|1998\nThief|1981\n' });
+  const first = await run("heat");
+  const heat = first.metas.find((m) => m.name === "Heat");
+  const more = await runMore({ config: CONFIG, type: "movie", query: "heat", now: NOW, seen: [{ id: heat.id, name: "Heat", year: "1995" }, { id: "", name: "Ronin", year: "1998" }] });
+  assert.deepEqual(names(more), ["Thief"]);
+  assert.match(calls.ai.at(-1).messages[1].content, /ALREADY SHOWN: Heat \(1995\); Ronin \(1998\)/);
 });

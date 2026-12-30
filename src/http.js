@@ -1,12 +1,14 @@
 import { answer, buildQuestion } from "./ask.js";
 import { ConfigError, decryptConfig, encryptConfig, LIMITS, mergeSavedSecrets, normalizeBaseUrl, normalizeConfig, PROVIDERS, redactConfig } from "./config.js";
 import { explainStatus, LlmError, streamLines } from "./llm.js";
+import { readPlayer, readScript } from "./control.js";
 import { buildManifest, VERSION } from "./manifest.js";
 import { openMemory } from "./memory.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
-import { runSearch } from "./search.js";
+import { runMore, runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
-import { describe, describePerson, householdOf, noteStarted, parseVideoId, whatIsPlaying } from "./watching.js";
+import { TV_APP } from "./tv-app.js";
+import { creditsOf, describe, describePerson, householdOf, noteStarted, parseVideoId, whatIsPlaying } from "./watching.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -106,6 +108,10 @@ const asks = {
     return { title: video && (await describe(tmdb, video)) };
   },
 
+  async credits({ tmdb, params }) {
+    return { scenes: await creditsOf(tmdb, parseVideoId(params.get("type"), params.get("id"))) };
+  },
+
   async search({ config, tmdb, params }) {
     const query = clip(params.get("q"), 100);
     if (query.length < 2) return { results: [] };
@@ -133,6 +139,21 @@ const asks = {
     return { person: await describePerson(tmdb, id, { except: Number(params.get("except")), date, today: new Date().toISOString().slice(0, 10) }) };
   },
 };
+
+const MAX_SHOWN = 400;
+
+/** More results for a search, leaving out what the TV already shows. */
+async function moreResults(request, { config }) {
+  const input = await request.json().catch(() => null);
+  const query = clip(input?.query, 300);
+  if (!query || (input.type !== "movie" && input.type !== "series")) return json({ error: "Invalid request." }, { status: 400 });
+  const seen = (Array.isArray(input.seen) ? input.seen : []).slice(0, MAX_SHOWN)
+    .map((s) => ({ id: clip(s?.id, 20), name: clip(s?.name, 120), year: /^\d{4}$/.test(String(s?.year)) ? String(s.year) : "" })).filter((s) => s.name);
+  const result = await runMore({ config, type: input.type, query, seen });
+  console.log(JSON.stringify({ event: "more", type: input.type, status: result.status, seen: seen.length, ...result.stats }));
+  if (result.status === "error" && !result.metas.length) return json({ error: result.message }, { status: 502 });
+  return json({ items: result.metas.map(({ id, name, poster, releaseInfo }) => ({ id, name, poster, year: (releaseInfo || "").slice(0, 4) })) });
+}
 
 const MAX_LINES = 60_000; // all of a long film's dialogue
 const RECENT_LINES = 9000; // about the last ten minutes
@@ -172,17 +193,24 @@ async function askQuestion(request, { config, tmdb }) {
   const watching = video && (await describe(tmdb, video).catch(() => null));
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
+  // A TV that can be controlled sends every line with its time; the answer still only gets what was said so far.
+  const player = readPlayer(input.player);
+  const script = player ? readScript(input.script) : [];
+  const at = (position || 0) * 60;
+  const said = script.length ? script.filter((line) => line.at <= at + 1).map((line) => line.text).join("\n") : input.dialogue;
   const messages = buildQuestion({
     watching, question, history, spoilers: input.spoilers === true, startedAt: Number(input.startedAt) || null,
-    about: clip(input.about, 100), position, recap, tv: input.tv === true,
-    dialogue: dialogueFrom(input.dialogue, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
+    about: clip(input.about, 100), position, recap, tv: input.tv === true, player,
+    dialogue: dialogueFrom(said, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
   const started = Date.now();
   // The question itself is private and stays out of the logs.
   // `heard` is only when dictated text changed and how long it was, to tune how soon the TV's keyboard closes.
   const heard = /^[\d m|-]{1,1500}$/.test(input.heard || "") ? input.heard : undefined;
   const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, heard, ...info, ms: Date.now() - started }));
-  return new Response(answer({ config, messages, signal: request.signal, onDone }), {
+  const title = watching ? `${watching.title} (${watching.year})${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
+  const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body } : undefined;
+  return new Response(answer({ config, messages, signal: request.signal, onDone, remote }), {
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Referrer-Policy": "no-referrer" },
   });
 }
@@ -195,6 +223,10 @@ async function ask(request, { token, name, url }) {
   if (name === "question") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
     return await askQuestion(request, { config, tmdb });
+  }
+  if (name === "more") {
+    if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+    return await moreResults(request, { config });
   }
   if (name === "pair") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
@@ -328,6 +360,7 @@ export async function handle(request) {
         runtimeCache: !memory.available ? "none" : remembered ? "working" : "empty",
       });
     }
+    if (parts.length === 2 && parts[0] === "app" && parts[1] === "tv") return json(TV_APP, { cache: cacheFor(0, 300) });
     if (parts[0] === "pair" && parts.length === 2) return json({ token: await pairedLink({ secret: parts[1], memory: openMemory() }) });
     if (parts.length === 1 && parts[0] === "manifest.json") return json(buildManifest(origin, null), { cache: cacheFor(HOUR, HOUR) });
     if (parts.length === 2 && parts[1] === "manifest.json") {

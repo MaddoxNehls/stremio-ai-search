@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, install } from "./fakes.js";
 import { buildQuestion, modelFor } from "../src/ask.js";
+import { checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
 import { encryptConfig } from "../src/config.js";
 import { handle } from "../src/http.js";
-import { noteStarted, parseVideoId, plainCharacter, whatIsPlaying } from "../src/watching.js";
+import { extraScenesOf, noteStarted, parseVideoId, plainCharacter, whatIsPlaying } from "../src/watching.js";
 
 const ORIGIN = "https://addon.test";
 const none = { get: async () => undefined, set() {} };
@@ -166,4 +167,61 @@ test("a question from the TV carries the minute and what was just said", async (
   assert.match(recap, /\nLine 0\n/);
   assert.match(recap, /caught up/);
   assert.doesNotMatch(await ask({}), /DIALOGUE of|DIALOGUE from/);
+});
+
+const player = { duration: 7200, audio: [{ label: "English", lang: "en", on: true }, { label: "Japanese", lang: "ja" }], subtitles: [{ label: "English", lang: "en" }], speed: true, sources: true };
+const script = "10 Hello there.\n600 Are you watching closely?\n4000 The secret is the double.\n4100 Now you know.";
+
+test("the TV is told what to do, and only things its player can do", async () => {
+  const c = config();
+  const ask = async (reply, extra = {}) => {
+    const calls = world(reply);
+    const out = await lines(await handle(new Request(`${ORIGIN}/${encryptConfig(c)}/ask/question`, {
+      method: "POST", body: JSON.stringify({ type: "movie", id: "tt0482571", question: "do it", position: 20, tv: true, player, script, ...extra }),
+    })));
+    return { out, calls };
+  };
+  const first = await ask('{"do":[{"a":"subtitles","to":"s1"},{"a":"skip","by":-30},{"a":"next"},{"a":"audio","to":"a9"}]}\nThere you go.');
+  assert.deepEqual(first.out[0], { do: [{ a: "subtitles", to: 0 }, { a: "skip", by: -30 }] });
+  assert.equal(first.out[1].text, "There you go.");
+  const system = first.calls.ai[0].messages[0].content;
+  assert.match(system, /a2 Japanese/);
+  assert.doesNotMatch(system, /"a":"next"/);
+  assert.match(system, /watching closely/);
+  assert.doesNotMatch(system, /double/); // later lines never reach the answer
+
+  const plain = await ask("It is about magicians.");
+  assert.equal(plain.out[0].text, "It is about magicians.");
+  assert.equal(plain.out.some((o) => o.do), false);
+  assert.match((await ask('{"do":[{"a":"next"}]}')).out[0].text, /can't do that/);
+});
+
+test("a described moment is found in the whole dialogue", async () => {
+  const c = config();
+  const calls = world((body) => (/You find a moment/.test(body.messages[0].content) ? '{"at":"1:06:40","label":"The secret comes out","sure":true}' : '{"do":[{"a":"find","what":"the secret is explained"}]}'));
+  const out = await lines(await handle(new Request(`${ORIGIN}/${encryptConfig(c)}/ask/question`, {
+    method: "POST", body: JSON.stringify({ type: "movie", id: "tt0482571", question: "skip to the secret", position: 20, tv: true, player, script }),
+  })));
+  assert.deepEqual(out[0], { do: [{ a: "seek", to: 3998, label: "The secret comes out", sure: true }] });
+  assert.match(calls.ai[1].messages[1].content, /1:06:40 The secret is the double/);
+});
+
+test("actions: times, limits and odd replies", () => {
+  const p = readPlayer(player);
+  assert.equal(secondsOf("1:05:00"), 3900);
+  assert.equal(secondsOf("65:00"), 3900);
+  assert.equal(secondsOf("soon"), null);
+  assert.deepEqual(checkAction({ a: "seek", to: "9:00:00" }, p), { a: "seek", to: 7195 });
+  assert.deepEqual(checkAction({ a: "speed", to: 9 }, p), { a: "speed", to: 2 });
+  assert.equal(checkAction({ a: "episode", season: 1, episode: 2 }, p), null);
+  assert.equal(checkAction({ a: "format_disk" }, p), null);
+  assert.deepEqual(readReply('```json\n{"do":[{"a":"pause"}]}\n```', p), { actions: [{ a: "pause" }], asked: 1, text: "" });
+  assert.deepEqual(readReply('{"do":[{"a":"open","text":"a } b"}]} ok', p), { actions: [{ a: "open", text: "a } b" }], asked: 1, text: "ok" });
+  assert.equal(readReply("Yes {maybe}.", p).text, "Yes {maybe}.");
+});
+
+test("extra scenes come from TMDB's keywords", () => {
+  assert.deepEqual(extraScenesOf({ keywords: [{ id: 179430 }] }), { during: false, after: true });
+  assert.equal(extraScenesOf({ keywords: [{ id: 1 }] }), null);
+  assert.equal(extraScenesOf(undefined), null);
 });
