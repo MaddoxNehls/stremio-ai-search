@@ -11,13 +11,14 @@
   "rewrites": [
     { "source": "/", "destination": "/configure.html" },
     { "source": "/configure", "destination": "/configure.html" },
+    { "source": "/tv", "destination": "/tv.html" },
     { "source": "/:token/configure", "destination": "/configure.html" },
     { "source": "/:token/ask", "destination": "/ask.html" },
     { "source": "/(.*)", "destination": "/api" }
   ],
   "headers": [
     {
-      "source": "/(.*)(configure|ask)",
+      "source": "/(.*)(configure|ask|tv)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
         { "key": "Referrer-Policy", "value": "no-referrer" },

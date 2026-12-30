@@ -45,7 +45,7 @@ To change settings later, replace `/manifest.json` with `/configure` in your lin
 Replace `/manifest.json` with `/ask` in your install link and open it on a phone. The page shows what the TV is playing, its cast, and where each face is known from, and answers questions about it. Use **Share, Add to Home Screen** to keep it as an app.
 
 - **It knows the title by itself.** Players ask subtitle add-ons for subtitles when a video starts, and that request names the movie or episode. The add-on takes note of it and returns no subtitles. The note lives in Vercel's Runtime Cache for up to 7 days.
-- **On the TV too.** A player can ask the same questions (`POST /{link}/ask/question`) and add the minute it is at and the last lines of dialogue, so "what did he just say?" works. It gets its link through a 6-character code (`src/pair.js`): the TV shows it, and **Connect TV** on the phone page sends the link.
+- **On the TV too.** A player can ask the same questions (`POST /{link}/ask/question`) and add the minute it is at and the last lines of dialogue, so "what did he just say?" works. It gets its link through a 6-character code (`src/pair.js`): the TV shows it, and you type it at `/tv` on a computer, or under **Connect TV** on the phone page.
 - **No spoilers** unless the button is turned off. Second identities in the credits are hidden, and the model may only discuss earlier episodes.
 - **Model.** On OpenRouter it uses `openai/gpt-6.1-terra`, with a web search when it is unsure. In a small comparison about The Prestige, the cheaper models gave the twist away or named the wrong actor. Other providers use the model from your settings, without web search.
 
