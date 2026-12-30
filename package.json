@@ -1,6 +1,6 @@
 {
   "name": "stremio-ai-search",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Fast, serverless, personal AI search add-on for Stremio",
   "type": "module",
   "private": true,

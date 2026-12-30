@@ -91,3 +91,10 @@ test("one film never appears twice in a row, however often it is suggested", asy
   install({ films: [film("Heat", "1995-12-15"), film("Ronin", "1998-09-25")], ai: "Heat|1995\nRonin|1998\nHeat|1995\nHEAT|1995\n" });
   assert.deepEqual(names(await run("bank robbers", "movie", { ai: { ...CONFIG.ai, fast: true } })), ["Heat", "Ronin"]);
 });
+
+test("the placeholder Apple TV adds while dictating does not cause another search", async () => {
+  const calls = install({ films: [film("Heat", "1995-12-15")], ai: "Heat|1995\n" });
+  assert.deepEqual(names(await run("bank robbers")), ["Heat"]);
+  assert.deepEqual(names(await run("bank robbers\uFFFC")), ["Heat"]);
+  assert.equal(calls.ai.length, 1);
+});

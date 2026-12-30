@@ -455,7 +455,9 @@ const DAY = 86_400;
  * keeps answers per address; this also covers other spellings of the same
  * search, other regions and new deployments.
  */
-export async function runSearch({ config, type, query, daily = false, now = new Date() }) {
+export async function runSearch({ config, type, query: raw, daily = false, now = new Date() }) {
+  // While someone dictates, Apple TV puts an invisible placeholder in the text.
+  const query = raw.replace(/[\uFFFC\uFFFD\u200B-\u200D\uFEFF]/g, " ").replace(/\s+/g, " ").trim();
   const wording = query.toLowerCase().replace(/\s+/g, " ").replace(/[\s.!?,]+$/, "").trim();
   const fresh = !!analyzeQuery(query, now).window?.fresh;
   const id = `results:${createHash("sha256")
