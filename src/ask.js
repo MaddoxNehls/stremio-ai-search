@@ -87,14 +87,22 @@ export function answer({ config, messages, signal, onDone }) {
       };
       const sources = new Map();
       try {
-        const info = await streamLines({
-          ai: modelFor(config.ai),
+        const ai = modelFor(config.ai);
+        const until = AbortSignal.any([stop.signal, AbortSignal.timeout(TIMEOUT_MS), ...(signal ? [signal] : [])]);
+        let begun = false;
+        const write = (options) => streamLines({
+          ai: options,
           messages,
-          signal: AbortSignal.any([stop.signal, AbortSignal.timeout(TIMEOUT_MS), ...(signal ? [signal] : [])]),
+          signal: until,
           patienceMs: PATIENCE_MS,
           onLine: () => {},
-          onText: (text) => send({ text }),
+          onText: (text) => ((begun = true), send({ text })),
           onSource: ({ url, title }) => /^https:\/\//.test(url || "") && sources.size < 3 && sources.set(url, String(title || "").slice(0, 120)),
+        });
+        const info = await write(ai).catch((error) => {
+          // Without web search an answer is still likely, so its absence is no reason to fail.
+          if (begun || until.aborted || !ai.body?.tools || ![400, 404, 422].includes(error.status)) throw error;
+          return write({ ...ai, body: config.ai.body });
         });
         send({ done: true, sources: [...sources].map(([url, title]) => ({ url, title })) });
         onDone?.({ ...info, sources: sources.size });

@@ -117,3 +117,17 @@ test("OpenRouter gets the careful model and may search the web; others keep thei
   assert.equal(modelFor(CONFIG.ai).model, "test-model");
   assert.match(buildQuestion({ question: "x", today: "2026-12-30" })[0].content, /not said what they are watching/);
 });
+
+test("an account that may not search the web still gets an answer", async () => {
+  install({ films: [] });
+  const bodies = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.at(-1).tools) return new Response("", { status: 400 });
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Yes." } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  };
+  const token = encryptConfig({ ...config(), ai: { ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1" } });
+  const res = await handle(new Request(`${ORIGIN}/${token}/ask/question`, { method: "POST", body: JSON.stringify({ question: "hm?" }) }));
+  assert.equal((await lines(res))[0].text, "Yes.");
+  assert.equal(bodies.at(-1).tools, undefined);
+});
