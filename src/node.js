@@ -37,5 +37,12 @@ export async function nodeListener(req, res) {
   }
   res.statusCode = response.status;
   response.headers.forEach((value, name) => res.setHeader(name, value));
+  if (response.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+    // An answer is shown while it is being written.
+    const reader = response.body.getReader();
+    res.on("close", () => reader.cancel().catch(() => {}));
+    for (let part; !(part = await reader.read()).done; ) res.write(part.value);
+    return res.end();
+  }
   res.end(req.method === "HEAD" ? undefined : Buffer.from(await response.arrayBuffer()));
 }

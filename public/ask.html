@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Who's that?">
+<title>Who's that?</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/ask-icon.png">
+<link rel="manifest" href="/ask.webmanifest">
+<style>
+  /* Black on purpose: it is read in a dark room, next to a film. */
+  :root { color-scheme: dark; --ink: #f1f0ee; --dim: #a3a1a0; --panel: #1b1a1c; --line: #302e32; --accent: #ff7d5c; --on: #1d0b05; }
+  * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #000; color: var(--ink); font: 17px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  #app { height: 100dvh; display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; }
+  #scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+
+  #title { position: relative; flex: none; min-height: 236px; display: flex; flex-direction: column; justify-content: end; padding: 0 20px 14px; isolation: isolate; }
+  #title img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; z-index: -1; opacity: .72; -webkit-mask: linear-gradient(#000 35%, transparent); mask: linear-gradient(#000 35%, transparent); }
+  h1 { margin: 0; font-size: 31px; line-height: 1.08; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; text-shadow: 0 1px 14px #000a; }
+  #sub { margin: 6px 0 0; color: #d6d3d1; text-shadow: 0 1px 8px #000; }
+  #tools { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .pill { min-height: 38px; padding: 0 14px; border-radius: 99px; background: #ffffff1f; font-size: 15px; display: inline-flex; align-items: center; gap: 7px; }
+  .pill[aria-pressed=true]::before { content: "✓"; color: var(--accent); font-weight: 700; }
+
+  #cast { flex: none; display: flex; align-items: flex-start; gap: 14px; overflow-x: auto; padding: 8px 20px 16px; scrollbar-width: none; }
+  #cast::-webkit-scrollbar { display: none; }
+  #cast button { flex: none; width: 78px; text-align: center; font-size: 13px; line-height: 1.25; }
+  .face { width: 78px; height: 78px; border-radius: 50%; object-fit: cover; object-position: 50% 20%; background: var(--panel); display: grid; place-items: center; font-size: 24px; color: var(--dim); margin-bottom: 7px; }
+  #cast b, #cast span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  #cast b { font-weight: 600; } #cast span { color: var(--dim); }
+
+  #talk { padding: 4px 20px 20px; display: flex; flex-direction: column; gap: 10px; }
+  .q { align-self: end; max-width: 85%; background: var(--panel); padding: 9px 14px; border-radius: 18px 18px 5px 18px; margin-top: 10px; overflow-wrap: anywhere; }
+  .a { font-size: 19px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .a.wait { color: var(--dim); font-size: 17px; }
+  .a.bad { color: #ff9a8f; font-size: 17px; }
+  .from { font-size: 14px; color: var(--dim); display: flex; gap: 4px 14px; flex-wrap: wrap; } .from a { color: inherit; }
+  #ideas { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+  #ideas button { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 18px; }
+  #ideas button:last-child { border: 0; }
+
+  form { flex: none; display: flex; gap: 8px; align-items: end; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); background: #000; border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; background: var(--panel); border: 1px solid var(--line); border-radius: 23px; padding: 10px 17px; min-height: 46px; max-height: 130px; line-height: 1.45; }
+  textarea::placeholder, input::placeholder { color: #96939a; }
+  #send { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--on); display: grid; place-items: center; flex: none; }
+  #send:disabled { background: var(--panel); color: var(--dim); }
+
+  dialog { border: 0; padding: 0; color: inherit; background: var(--panel); width: 100%; max-width: 640px; max-height: 88dvh; margin: auto auto 0; border-radius: 20px 20px 0 0; overflow: auto; overscroll-behavior: contain; }
+  dialog::backdrop { background: #000b; }
+  .sheet { padding: 18px 20px max(24px, env(safe-area-inset-bottom)); }
+  .top { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+  .close { width: 44px; height: 44px; margin: -6px -10px 0 0; display: grid; place-items: center; font-size: 26px; color: var(--dim); flex: none; }
+  h2 { margin: 0; font-size: 25px; line-height: 1.15; letter-spacing: -.01em; }
+  .who { display: flex; gap: 16px; } .who img { width: 92px; height: 122px; border-radius: 12px; object-fit: cover; object-position: 50% 20%; flex: none; }
+  .who p, .note { margin: 5px 0 0; color: var(--dim); font-size: 16px; }
+  h3 { margin: 22px 0 10px; font-size: 17px; }
+  .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 16px 12px; font-size: 14px; line-height: 1.25; }
+  .posters img, .posters .none { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 9px; background: #29272b; display: block; margin-bottom: 6px; }
+  .posters span { color: var(--dim); display: block; }
+  .big { display: block; width: 100%; min-height: 48px; margin-top: 20px; border-radius: 24px; background: #ffffff1c; text-align: center; font-weight: 600; }
+  .find { width: 100%; background: #000; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 16px; }
+  .rows button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .rows img, .rows .none { width: 40px; height: 60px; border-radius: 5px; object-fit: cover; background: #29272b; flex: none; }
+  .rows span span { display: block; color: var(--dim); font-size: 15px; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
+  .numbers button { min-height: 46px; border-radius: 10px; background: #ffffff14; text-align: center; }
+  .numbers button[aria-current=true] { background: var(--accent); color: var(--on); font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="scroll">
+    <header id="title">
+      <img id="backdrop" alt="" hidden>
+      <h1 id="name">Looking at your TV…</h1>
+      <p id="sub"></p>
+      <div id="tools">
+        <button class="pill" id="spoil" type="button" aria-pressed="true">No spoilers</button>
+        <button class="pill" id="change" type="button">Not this one?</button>
+      </div>
+    </header>
+    <div id="cast" aria-label="Cast"></div>
+    <div id="talk">
+      <div id="ideas"></div>
+      <div id="log" role="log" style="display:contents"></div>
+    </div>
+  </div>
+  <form id="form">
+    <textarea id="question" rows="1" maxlength="500" placeholder="Ask about it" aria-label="Your question" enterkeyhint="send"></textarea>
+    <button id="send" aria-label="Ask" disabled><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+  </form>
+</div>
+<dialog id="sheet"><div class="sheet" id="inside"></div></dialog>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const base = location.pathname.replace(/\/+$/, "");
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+let playing = [];   // what the TV started, newest first
+let current = null; // what the questions are about
+let picked = false; // chosen here rather than followed from the TV
+let talk = [];      // { question, answer }
+let about = null;
+let busy = false;
+
+async function api(path) {
+  const res = await fetch(`${base}/${path}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "No connection. Try again.");
+  return data;
+}
+const episodeName = (t) => t.type === "series" ? [`Season ${t.season}, episode ${t.episode}`, t.episodeTitle].filter(Boolean).join(": ") : t.year;
+const initials = (name) => name.split(" ").map((w) => w[0]).slice(0, 2).join("");
+const picture = (src, className, fallback = "") => {
+  const none = () => el("div", { className: className || "none", textContent: fallback });
+  if (!src) return none();
+  const img = el("img", { src, alt: "", loading: "lazy", className });
+  img.onerror = () => img.replaceWith(none());
+  return img;
+};
+
+function show(title) {
+  const changed = title?.key !== current?.key;
+  current = title;
+  $("spoil").setAttribute("aria-pressed", String(!store.get(`seen:${title?.key}`, false)));
+  $("spoil").hidden = !title;
+  $("change").textContent = title ? "Not this one?" : "Choose a movie or show";
+  if (!changed) return;
+  $("name").textContent = title ? title.title : "Nothing playing yet";
+  $("sub").textContent = title ? episodeName(title) : "Start something on the TV and it shows up here.";
+  $("backdrop").hidden = !title?.backdrop;
+  if (title?.backdrop) $("backdrop").src = title.backdrop;
+  $("cast").replaceChildren(...(title?.cast || []).slice(0, 40).map((p) =>
+    el("button", { type: "button", onclick: () => openPerson(p) }, picture(p.photo, "face", initials(p.name)), el("b", { textContent: p.name }), el("span", { textContent: p.character }))));
+  $("cast").scrollLeft = 0;
+  talk = title ? store.get(`talk:${title.key}`, []) : [];
+  about = null;
+  $("log").replaceChildren();
+  for (const turn of talk) { addQuestion(turn.question); addAnswer(turn.answer, turn.sources); }
+  drawIdeas();
+  requestAnimationFrame(() => ($("scroll").scrollTop = talk.length ? $("scroll").scrollHeight : 0));
+}
+
+function drawIdeas() {
+  const series = current?.type === "series";
+  const ideas = !current || talk.length ? [] : [
+    ...(series && (current.episode > 1 || current.season > 1) ? ["Remind me what happened last episode"] : ["What's this about, without spoiling it?"]),
+    "Is this based on a true story?",
+    "Where was this filmed?",
+    series ? "Who's new in this episode?" : "Anything fun to know about how it was made?",
+  ];
+  $("ideas").replaceChildren(...ideas.map((text) => el("button", { type: "button", textContent: text, onclick: () => ask(text) })));
+}
+
+const addQuestion = (text) => $("log").append(el("div", { className: "q", textContent: text }));
+function addAnswer(text, sources = []) {
+  const node = el("p", { className: "a", textContent: text });
+  $("log").append(node);
+  if (sources.length) $("log").append(sourceLine(sources));
+  return node;
+}
+const sourceLine = (sources) => el("div", { className: "from" }, "Looked up:", ...sources.map((s) =>
+  el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", textContent: new URL(s.url).hostname.replace(/^www\./, "") })));
+// The model is asked for plain text; this removes what slips through.
+const plain = (text) => text.replace(/\s*\(?\[([^\]]*)\]\((https?:[^)]*)\)\)?/g, (all, label) => (/\.\w{2,}$/.test(label) ? "" : ` ${label}`)).replace(/\*\*|__/g, "").trimStart();
+
+async function ask(question) {
+  question = question.trim();
+  if (!question || busy) return;
+  busy = true;
+  const title = current;
+  const asked = about;
+  $("question").value = ""; resize();
+  $("ideas").replaceChildren();
+  addQuestion(question);
+  const node = addAnswer("Thinking…");
+  node.classList.add("wait");
+  $("scroll").scrollTo({ top: $("scroll").scrollHeight, behavior: "smooth" });
+  const slow = setTimeout(() => { if (node.classList.contains("wait")) node.textContent = "Looking it up…"; }, 2500);
+  let text = "", end = null;
+  try {
+    const res = await fetch(`${base}/question`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, about: asked, type: title?.type, id: title && [title.id, title.season, title.episode].filter((x) => x != null).join(":"),
+        startedAt: title?.startedAt, spoilers: !!title && store.get(`seen:${title.key}`, false), history: talk.slice(-6) }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (let part; !(part = await reader.read()).done; ) {
+      const lines = (rest + part.value).split("\n");
+      rest = lines.pop();
+      for (const line of lines.filter(Boolean)) {
+        const m = JSON.parse(line);
+        if (m.error) throw new Error(m.error);
+        if (m.done) end = m;
+        if (m.text) { text += m.text; node.classList.remove("wait"); node.textContent = plain(text); }
+      }
+      const s = $("scroll");
+      if (s.scrollHeight - s.scrollTop - s.clientHeight < 140) s.scrollTop = s.scrollHeight;
+    }
+    if (!end) throw new Error("The answer was cut off. Ask again.");
+    const turn = { question, answer: plain(text).trim(), sources: end.sources };
+    if (end.sources?.length) node.after(sourceLine(end.sources));
+    if (title) store.set(`talk:${title.key}`, [...store.get(`talk:${title.key}`, []), turn].slice(-30));
+    if (current?.key === title?.key) talk.push(turn);
+    about = null;
+  } catch (error) {
+    node.className = "a bad";
+    node.textContent = error.message && !/fetch|network|load failed/i.test(error.message) ? error.message : "No connection. Try again.";
+    if (!$("question").value) { $("question").value = question; resize(); }
+  } finally {
+    clearTimeout(slow);
+    busy = false;
+    resize();
+    $("scroll").scrollTop = $("scroll").scrollHeight;
+  }
+}
+
+// --- Sheets -----------------------------------------------------------------
+function sheet(...content) {
+  $("inside").replaceChildren(...content);
+  if (!$("sheet").open) $("sheet").showModal();
+  $("sheet").scrollTop = 0;
+}
+const closer = () => el("button", { className: "close", type: "button", ariaLabel: "Close", textContent: "×", onclick: () => $("sheet").close() });
+$("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) $("sheet").close(); });
+
+async function openPerson(p) {
+  const facts = el("p", { textContent: p.character ? `Plays ${p.character}` : "" });
+  const more = el("p");
+  const list = el("div", { className: "posters" });
+  const heading = el("h3", { textContent: "Finding out…" });
+  sheet(
+    el("div", { className: "top" }, el("div", { className: "who" }, picture(p.photo, "", initials(p.name)), el("div", {}, el("h2", { textContent: p.name }), facts, more)), closer()),
+    heading, list,
+    el("button", { className: "big", type: "button", textContent: `Ask about ${p.name.split(" ")[0]}`, onclick: () => { about = p.character ? `${p.name}, who plays ${p.character}` : p.name; $("sheet").close(); $("question").placeholder = `Ask about ${p.name}`; $("question").focus(); } }));
+  try {
+    const { person } = await api(`person?${new URLSearchParams({ id: p.id, except: current?.tmdbId || "", date: current?.date || "" })}`);
+    const age = person.died ? `Died in ${person.died.slice(0, 4)}` : person.age != null ? `${person.age} years old` : "";
+    more.textContent = [age, person.ageThen != null && person.ageThen !== person.age ? `${person.ageThen} when this came out` : ""].filter(Boolean).join(", ");
+    heading.textContent = person.knownFor.length ? "You may know them from" : "Nothing else well known";
+    list.append(...person.knownFor.map((k) => el("div", {}, picture(k.poster), k.title, el("span", { textContent: [k.character, k.year].filter(Boolean).join(", ") }))));
+  } catch (error) { heading.textContent = error.message; }
+}
+
+const row = (t, note, onclick) => el("button", { type: "button", onclick }, picture(t.poster), el("span", {}, t.title, el("span", { textContent: note })));
+async function choose(type, id) {
+  $("sheet").close();
+  $("name").textContent = "One moment…";
+  try {
+    const { title } = await api(`title?${new URLSearchParams({ type, id })}`);
+    if (!title) throw new Error("That one could not be found.");
+    picked = true;
+    current = null;
+    show({ ...title, startedAt: null });
+  } catch (error) { const back = current; current = undefined; show(back); alertLine(error.message); }
+}
+const alertLine = (text) => $("log").append(el("p", { className: "a bad", textContent: text }));
+
+async function pickEpisode(t) {
+  const box = el("div");
+  sheet(el("div", { className: "top" }, el("h2", { textContent: t.title }), closer()), box);
+  box.textContent = "Loading episodes…";
+  try {
+    const { seasons } = await api(`episodes?id=${encodeURIComponent(t.id)}`);
+    box.replaceChildren(...seasons.flatMap((s) => [el("h3", { textContent: s.name }), el("div", { className: "numbers" }, ...Array.from({ length: s.episodes }, (_, i) =>
+      el("button", { type: "button", textContent: i + 1, ariaLabel: `${s.name}, episode ${i + 1}`, ariaCurrent: String(current?.tmdbId === t.tmdbId && current?.season === s.season && current?.episode === i + 1), onclick: () => choose("series", `${t.id}:${s.season}:${i + 1}`) })))]));
+  } catch (error) { box.textContent = error.message; }
+}
+
+$("change").addEventListener("click", () => {
+  const list = el("div", { className: "rows" });
+  const recent = () => {
+    const rows = playing.filter((t) => t.key !== current?.key).map((t) => row(t, episodeName(t), () => { picked = t.key !== playing[0].key; $("sheet").close(); show(t); }));
+    if (current?.type === "series") rows.unshift(row(current, "Another episode", () => pickEpisode({ ...current, id: `tmdb:${current.tmdbId}` })));
+    list.replaceChildren(...rows);
+  };
+  let timer, latest = 0;
+  const input = el("input", { className: "find", type: "search", placeholder: "Movie or show", ariaLabel: "Movie or show", enterKeyHint: "search", oninput: () => {
+    clearTimeout(timer);
+    const q = input.value.trim(), mine = ++latest;
+    if (q.length < 2) return recent();
+    timer = setTimeout(async () => {
+      try {
+        const { results } = await api(`search?q=${encodeURIComponent(q)}`);
+        if (mine !== latest) return;
+        list.replaceChildren(...(results.length ? results.map((r) => row(r, [r.type === "series" ? "Show" : "Movie", r.year].filter(Boolean).join(", "), () => r.type === "series" ? pickEpisode({ ...r, tmdbId: Number(r.id.slice(5)) }) : choose("movie", r.id))) : [el("p", { className: "note", textContent: "Nothing found." })]));
+      } catch (error) { list.textContent = error.message; }
+    }, 250);
+  } });
+  recent();
+  sheet(el("div", { className: "top" }, el("h2", { textContent: "What are you watching?" }), closer()), input, list);
+});
+
+$("spoil").addEventListener("click", () => {
+  const seen = $("spoil").getAttribute("aria-pressed") === "true";
+  store.set(`seen:${current.key}`, seen);
+  $("spoil").setAttribute("aria-pressed", String(!seen));
+});
+
+// --- Input --------------------------------------------------------------------
+function resize() {
+  const q = $("question");
+  q.style.height = "auto";
+  q.style.height = `${Math.min(130, q.scrollHeight + 2)}px`;
+  $("send").disabled = busy || !q.value.trim();
+  if (!about) q.placeholder = "Ask about it";
+}
+$("question").addEventListener("input", resize);
+$("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(e.target.value); } });
+$("form").addEventListener("submit", (e) => { e.preventDefault(); ask($("question").value); });
+
+// --- Following the TV -----------------------------------------------------------
+async function follow() {
+  if (document.hidden) return;
+  try {
+    const before = playing[0]?.key;
+    ({ playing } = await api("now"));
+    const first = playing[0] || null;
+    // Something new on the TV wins over what was chosen here earlier.
+    if (first?.key !== before && before !== undefined) picked = false;
+    if (!picked && !busy && (first?.key !== current?.key || !first)) show(first);
+  } catch (error) {
+    if (!current) { $("name").textContent = "Can't reach the add-on"; $("sub").textContent = error.message; }
+  }
+}
+document.addEventListener("visibilitychange", follow);
+setInterval(follow, 20_000);
+follow();
+}
+</script>
+</body>
+</html>

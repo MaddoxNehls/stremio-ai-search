@@ -76,7 +76,7 @@ async function open(ai, model, messages, signal) {
   }
 }
 
-async function* readContent(res) {
+async function* readContent(res, onSource) {
   if (!/event-stream/.test(res.headers.get("content-type") || "")) {
     const data = await res.json();
     if (data.error) throw new LlmError("The AI provider returned an error.", Number(data.error.code) || 502);
@@ -101,6 +101,7 @@ async function* readContent(res) {
         continue;
       }
       if (event.error) throw new LlmError("The AI provider returned an error.", Number(event.error.code) || 502);
+      for (const note of event.choices?.[0]?.delta?.annotations || []) if (note.url_citation) onSource?.(note.url_citation);
       const content = event.choices?.[0]?.delta?.content;
       if (typeof content === "string" && content) yield content;
     }
@@ -108,14 +109,15 @@ async function* readContent(res) {
 }
 
 /**
- * Calls onLine for every completed line. Resolves with { model, firstTokenMs }.
+ * Calls onLine for every completed line, and onText, when given, for every piece
+ * as it arrives. Resolves with { model, firstTokenMs }.
  *
  * Providers are usually quick but now and then take many seconds to begin. So
  * when nothing has been written after `patienceMs`, the backup model starts as
  * well, without giving up on the first, and whichever writes first is used. A
  * failure before the first word starts the backup at once.
  */
-export function streamLines({ ai, messages, signal, patienceMs, onLine }) {
+export function streamLines({ ai, messages, signal, patienceMs, onLine, onText, onSource }) {
   const models = [ai.model, ai.fallbackModel].filter(Boolean);
   const started = Date.now();
   const running = new Set();
@@ -144,7 +146,7 @@ export function streamLines({ ai, messages, signal, patienceMs, onLine }) {
         const res = await open(ai, run.model, messages, AbortSignal.any([signal, run.stop.signal]));
         let buffer = "";
         let firstTokenMs = null;
-        for await (const text of readContent(res)) {
+        for await (const text of readContent(res, (source) => winner === run && onSource?.(source))) {
           if (!winner) {
             winner = run;
             firstTokenMs = Date.now() - started;
@@ -152,6 +154,7 @@ export function streamLines({ ai, messages, signal, patienceMs, onLine }) {
             for (const other of running) if (other !== run) other.stop.abort();
           }
           if (winner !== run) throw new LlmError("Another model answered first.");
+          onText?.(text);
           buffer += text;
           const lines = buffer.split("\n");
           buffer = lines.pop();

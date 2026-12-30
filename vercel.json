@@ -4,6 +4,7 @@
   "installCommand": "",
   "buildCommand": "",
   "outputDirectory": "public",
+  "regions": ["iad1"],
   "functions": {
     "api/index.js": { "maxDuration": 60 }
   },
@@ -11,11 +12,12 @@
     { "source": "/", "destination": "/configure.html" },
     { "source": "/configure", "destination": "/configure.html" },
     { "source": "/:token/configure", "destination": "/configure.html" },
+    { "source": "/:token/ask", "destination": "/ask.html" },
     { "source": "/(.*)", "destination": "/api" }
   ],
   "headers": [
     {
-      "source": "/(.*)configure",
+      "source": "/(.*)(configure|ask)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
         { "key": "Referrer-Policy", "value": "no-referrer" },

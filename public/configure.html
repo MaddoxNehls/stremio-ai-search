@@ -200,6 +200,10 @@
     <label>Install link <input id="link" readonly></label>
     <p class="hint">Keep this link private. Anyone who has it can search using your keys.</p>
 
+    <label>Phone page, for questions about what's playing <input id="askLink" readonly></label>
+    <p class="hint">Open it on a phone, then Share, Add to Home Screen. It follows whatever the TV starts. Keep it private too.</p>
+    <div class="actions"><button type="button" class="small" id="copyAsk">Copy phone link</button></div>
+
     <label>Try a search
       <input id="query" placeholder="new sci-fi movies">
     </label>
@@ -355,6 +359,7 @@ $("form").addEventListener("submit", (event) => {
     const data = await action("encrypt", { config: readForm() });
     manifestUrl = `${location.origin}/${data.token}/manifest.json`;
     $("link").value = manifestUrl;
+    $("askLink").value = manifestUrl.replace(/manifest\.json$/, "ask");
     $("open").href = manifestUrl.replace(/^https?:/, "stremio:");
     $("install").hidden = false;
     $("install").scrollIntoView({ behavior: "smooth" });
@@ -365,6 +370,12 @@ $("copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(manifestUrl); $("copy").textContent = "Copied"; }
   catch { $("link").select(); }
   setTimeout(() => ($("copy").textContent = "Copy link"), 1500);
+});
+
+$("copyAsk").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("askLink").value); $("copyAsk").textContent = "Copied"; }
+  catch { $("askLink").select(); }
+  setTimeout(() => ($("copyAsk").textContent = "Copy phone link"), 1500);
 });
 
 for (const button of document.querySelectorAll("[data-try]")) {

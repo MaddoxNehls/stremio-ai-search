@@ -9,12 +9,13 @@ if (!process.env.ENCRYPTION_KEY) {
   console.log("ENCRYPTION_KEY is not set. Using a temporary one: install links stop working on restart.");
 }
 
-const FILES = { "/logo.png": "image/png", "/bg.jpg": "image/jpeg", "/favicon.ico": "image/x-icon", "/configure.html": "text/html; charset=utf-8" };
+const FILES = { "/logo.png": "image/png", "/bg.jpg": "image/jpeg", "/favicon.ico": "image/x-icon", "/configure.html": "text/html; charset=utf-8",
+  "/ask.html": "text/html; charset=utf-8", "/ask.webmanifest": "application/manifest+json", "/ask-icon.png": "image/png" };
 const port = Number(process.env.PORT) || 7000;
 
 createServer(async (req, res) => {
   const path = req.url.split("?")[0];
-  const file = path === "/" || /^(\/[\w-]+)?\/configure$/.test(path) ? "/configure.html" : path;
+  const file = path === "/" || /^(\/[\w-]+)?\/configure$/.test(path) ? "/configure.html" : /^\/[\w-]+\/ask$/.test(path) ? "/ask.html" : path;
   if (FILES[file]) {
     res.setHeader("Content-Type", FILES[file]);
     res.setHeader("Access-Control-Allow-Origin", "*");

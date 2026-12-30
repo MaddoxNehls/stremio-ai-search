@@ -12,10 +12,10 @@ export function openMemory() {
   if (!store) return { available: false, get: async () => undefined, set() {} };
   return {
     available: true,
-    async get(key) {
+    async get(key, waitMs = READ_MS) {
       let timer;
       try {
-        const late = new Promise((resolve) => (timer = setTimeout(resolve, READ_MS)));
+        const late = new Promise((resolve) => (timer = setTimeout(resolve, waitMs)));
         return (await Promise.race([store.get(key), late])) ?? undefined;
       } catch {
         return undefined;
