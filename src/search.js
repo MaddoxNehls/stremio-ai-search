@@ -6,10 +6,15 @@ import { VERSION } from "./manifest.js";
 import { posterFor, tmdbImage } from "./posters.js";
 import { buildMessages, createParser, genreNames } from "./prompt.js";
 import { analyzeQuery, GENRES, isoDate, titleKey } from "./query.js";
+import { endsMidWord, readTitle } from "./titles.js";
+import { follow } from "./typing.js";
 import { createTmdb, displayTitle, isSameTitle, pickMatch, releaseDate, TmdbError } from "./tmdb.js";
 
 const FINISH_MS = 2000; // kept back from the time limit for the last lookups
 const POOL_WAIT_MS = 3000;
+const STRAGGLER_MS = 1500; // how long a well-filled row waits for its last lookups
+const FULL_ENOUGH = 30;
+const TITLE_RESULTS = 24; // a title search wants the title, its series and a few like it
 const MAX_CANDIDATES = 80;
 const HEDGE_MS = 3000; // silence from the model before the backup also starts
 const LANE_MIN_RESULTS = 30; // smaller requests are quick enough in one piece
@@ -95,14 +100,14 @@ function yearsOf(details, type) {
   return last && last !== first ? `${first}-${last}` : first;
 }
 
-async function toMeta(details, type, config) {
+async function toMeta(details, type, config, memory) {
   const imdbId = details.imdb_id || details.external_ids?.imdb_id;
   if (!/^tt\d+$/.test(imdbId || "") || !details.poster_path) return null;
   return {
     id: imdbId,
     type,
     name: displayTitle(details),
-    poster: await posterFor(config.posters, imdbId, details.poster_path),
+    poster: await posterFor(config.posters, imdbId, details.poster_path, memory),
     posterShape: "poster",
     background: tmdbImage(details.backdrop_path, "w1280"),
     description: details.overview || undefined,
@@ -111,7 +116,7 @@ async function toMeta(details, type, config) {
   };
 }
 
-async function search({ config, type, query, daily, now, memory }) {
+async function search({ config, type, query, daily, now, memory, typing }) {
   const started = Date.now();
   const deadline = started + config.timeout * 1000;
   const today = isoDate(now);
@@ -131,6 +136,8 @@ async function search({ config, type, query, daily, now, memory }) {
   const stopModel = new AbortController();
   const hardTimer = setTimeout(() => stopLookups.abort(), deadline - started);
   const modelTimer = setTimeout(() => stopModel.abort(), Math.max(1000, deadline - started - FINISH_MS));
+  const dropped = () => typing?.signal.aborted;
+  typing?.signal.addEventListener("abort", () => (stopModel.abort(), stopLookups.abort()));
   const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, signal: stopLookups.signal, memory });
 
   let badTmdbKey = false;
@@ -160,6 +167,50 @@ async function search({ config, type, query, daily, now, memory }) {
 
     let poolPromise = null;
     const pool = () => (poolPromise ||= buildPool(tmdb, analysis, type).catch(() => ({ candidates: [], fill: [] })));
+
+    // --- Is it simply a title? ----------------------------------------------
+    // Home rows are descriptions, and "like X" or an exact running time never is one.
+    let title = null;
+    if (!daily && !analysis.like && !analysis.length) {
+      const other = type === "movie" ? "series" : "movie";
+      const [hits, otherHits] = await Promise.all([titleHits, tmdb.search(other, analysis.text.slice(0, 120)).catch(() => [])]);
+      if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
+      title = readTitle({ analysis, type, hits, otherHits });
+      // One or two letters are not yet a search.
+      if (!title && analysis.key.length < 3) return done([], "empty");
+      if (title?.kind === "elsewhere") return done([], "empty");
+      if (!title && typing) {
+        if (analysis.window?.fresh) pool();
+        await typing.pause(endsMidWord(analysis.key, [...hits, ...otherHits]));
+        if (dropped()) return done([], "dropped");
+      }
+    }
+    if (title) {
+      const lookUp = async (items) => {
+        const usable = items.filter((i) => releaseDate(i) && releaseDate(i) <= today && i.poster_path && (config.adult || !i.adult));
+        const { values } = await settledBy(
+          usable.map((i) => tmdb.details(type, i.id).then((details) => toMeta(details, type, config, memory))),
+          Math.min(deadline, Date.now() + 2500)
+        );
+        return values;
+      };
+      const first = title.items[0];
+      let related = [];
+      if (title.kind === "title") {
+        const [details, similar] = await Promise.all([
+          tmdb.details(type, first.id).catch(() => ({})),
+          tmdb.recommendations(type, first.id).catch(() => []),
+        ]);
+        const parts = details.belongs_to_collection ? await tmdb.collection(details.belongs_to_collection.id).catch(() => []) : [];
+        parts.sort((a, b) => releaseDate(a).localeCompare(releaseDate(b)));
+        related = [...parts, ...(title.named || []), ...similar.filter((i) => (i.vote_count || 0) >= 50)];
+      }
+      const items = [...new Map([...title.items, ...related].map((i) => [i.id, i])).values()];
+      const metas = await lookUp(items.slice(0, Math.min(want, TITLE_RESULTS)));
+      stats.requests = 0;
+      const unique = [...new Map(metas.map((m) => [m.id, m])).values()];
+      if (unique.length) return done(unique, "ok");
+    }
 
     // Ground the model only where its training data may be out of date.
     let candidates = [];
@@ -224,7 +275,7 @@ async function search({ config, type, query, daily, now, memory }) {
       if (!resolved.has(item.id)) {
         resolved.set(
           item.id,
-          tmdb.details(type, item.id).then(async (details) => ({ item, details, meta: await toMeta(details, type, config) }))
+          tmdb.details(type, item.id).then(async (details) => ({ item, details, meta: await toMeta(details, type, config, memory) }))
         );
       }
       return resolved.get(item.id).then((entry) => {
@@ -324,7 +375,10 @@ async function search({ config, type, query, daily, now, memory }) {
     if (cutShort && !slots.length) modelError = new LlmError("The AI provider did not answer in time.");
 
     // --- Assemble -------------------------------------------------------------
-    const { values, complete } = await settledBy(slots, deadline);
+    stats.modelMs = Date.now() - started;
+    if (dropped()) return done([], "dropped");
+    const patience = accepted.size >= Math.min(FULL_ENOUGH, want) ? Date.now() + STRAGGLER_MS : deadline;
+    const { values, complete } = await settledBy(slots, Math.min(deadline, patience));
     // Checked again because a line may have arrived before the description of the search.
     const ranked = values.filter((entry) => allowed(entry.item, entry.details));
     const list = new Map();
@@ -407,24 +461,39 @@ export async function runSearch({ config, type, query, daily = false, now = new 
   const id = `results:${createHash("sha256")
     .update(JSON.stringify([VERSION, config, type, wording, daily, daily || fresh ? isoDate(now) : ""]))
     .digest("base64url")}`;
-  const hit = results.get(id);
-  if (hit) return hit;
   if (running.has(id)) return running.get(id);
   const memory = openMemory();
+  const install = createHash("sha256").update(JSON.stringify(config)).digest("base64url").slice(0, 22);
+  // Before anything is answered from memory, so that a repeated search also ends the unfinished ones.
+  const typing = daily ? null : follow({ id: `${install}:${type}`, wording, memory });
+  const hit = results.get(id);
+  if (hit) return hit;
   const work = async () => {
     const kept = await memory.get(id);
     if (kept) {
       results.set(id, kept);
       return kept;
     }
-    const result = await search({ config, type, query, daily, now, memory });
-    if (result.status === "ok") {
+    const result = await search({ config, type, query, daily, now, memory, typing });
+    if (result.status === "ok" && !typing?.signal.aborted) {
       results.set(id, result);
       memory.set(id, result, daily ? DAY / 2 : fresh ? DAY / 4 : 3 * DAY);
     }
     return result;
   };
-  const promise = work().finally(() => running.delete(id));
+  let onDrop;
+  const droppedEarly = new Promise((resolve) => {
+    onDrop = () => {
+      // The same text may be searched again later, and must not join this one.
+      if (running.get(id) === promise) running.delete(id);
+      resolve({ metas: [], status: "dropped", stats: {} });
+    };
+    typing?.signal.addEventListener("abort", onDrop);
+  });
+  const promise = Promise.race([work(), droppedEarly]).finally(() => {
+    typing?.signal.removeEventListener("abort", onDrop);
+    if (running.get(id) === promise) running.delete(id);
+  });
   running.set(id, promise);
   return promise;
 }

@@ -11,9 +11,14 @@ const MAX_CONNECTIONS = 24;
 let active = 0;
 const waiting = [];
 
-async function acquire() {
+async function acquire(signal) {
   if (active >= MAX_CONNECTIONS) await new Promise((resolve) => waiting.push(resolve));
   else active++;
+  // An abandoned lookup must not use up the allowance of the ones that matter.
+  if (signal?.aborted) {
+    release();
+    throw signal.reason;
+  }
   const now = Date.now();
   RATE.tokens = Math.min(RATE.perSecond, RATE.tokens + ((now - RATE.last) / 1000) * RATE.perSecond) - 1;
   RATE.last = now;
@@ -39,7 +44,7 @@ export class TmdbError extends Error {
 async function request(url, headers, signal) {
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted();
-    await acquire();
+    await acquire(signal);
     let status = 0;
     let retryAfter = 0;
     try {

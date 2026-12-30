@@ -124,6 +124,7 @@ export function streamLines({ ai, messages, signal, patienceMs, onLine }) {
   let timer = null;
 
   return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
     const startNext = () => {
       clearTimeout(timer);
       if (winner || signal.aborted || next >= models.length) return;

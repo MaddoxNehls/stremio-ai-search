@@ -65,7 +65,8 @@ export function install(world) {
       const year = q.get("year");
       return reply({ results: hits.filter((f) => !year || f.release_date.startsWith(year)) });
     }
-    if (path === "/search/tv") return reply({ results: [] });
+    if (path === "/search/tv") return reply({ results: (world.shows || []).filter((s) => s.name.toLowerCase().split(/\W+/).some((w) => w.length > 2 && q.get("query").toLowerCase().includes(w))) });
+    if (/^\/movie\/\d+\/recommendations$/.test(path)) return reply({ results: world.similar || [] });
     if (path === "/search/person") {
       const name = Object.keys(world.people || {}).find((n) => n.toLowerCase() === q.get("query").toLowerCase());
       return reply({ results: name ? [{ id: Object.keys(world.people).indexOf(name) + 1, name, popularity: 5, known_for_department: "Acting" }] : [] });

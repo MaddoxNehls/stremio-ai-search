@@ -62,6 +62,8 @@ async function catalog({ origin, url, token, type, id, extra }) {
   console.log(JSON.stringify({ event: "search", type, status: result.status, ...result.stats }));
 
   const body = { metas: result.metas };
+  // The viewer kept typing. Nothing was finished, so nothing may be remembered.
+  if (result.status === "dropped") return json(body);
   if (result.status === "error") {
     // Both rows are searched at once; the message only needs to be read once.
     const card = type === "movie" || row ? [notice(origin, type, "AI Search problem", result.message)] : [];

@@ -28,7 +28,7 @@ To change settings later, replace `/manifest.json` with `/configure` in your lin
 
 | Type | You get |
 | --- | --- |
-| `inception` | That title first, then its series, then films in the same spirit |
+| `inception`, `harry potter` | The title or series, then similar films. Answered from TMDB alone: no AI, no cost |
 | `james bond movies` | The franchise in release order |
 | `denis villeneuve sci-fi` | Only titles they are really credited on |
 | `new horror movies` | Only releases from the last 12 months |
@@ -43,11 +43,13 @@ To change settings later, replace `/manifest.json` with `/configure` in your lin
 ## How a search works
 
 1. **Read the query** (`src/query.js`): dates, language, excluded genres, movie or series. Runs locally, in under a millisecond.
-2. **Ground it** (`src/tmdb.js`): for anything recent, fetch real releases inside the date range, by genre and keyword, and offer them to the model as numbered candidates.
-3. **Stream the model** (`src/llm.js`, `src/prompt.js`): the first line classifies the search, and each line after it is one title. Big searches are split into two simultaneous requests, one for the best answers and one for deeper cuts, which cuts the wait and widens the list.
-4. **Verify while streaming** (`src/search.js`): every title is looked up as soon as its line arrives. Wrong names, wrong years, unreleased titles and anything outside the filters are dropped.
-5. **Top up**: filmographies, franchises and simple filtered searches are completed from TMDB.
-6. **Answer on time**: at the time limit you get what is ready. Vercel's CDN keeps finished answers for 3 days (6 hours for recent releases), so repeats are instant. Titles that were checked before are remembered in Vercel's Runtime Cache, so later searches need fewer lookups.
+2. **Recognize titles** (`src/titles.js`): the name of a well-known film or series is answered straight from TMDB.
+3. **Wait for the typing to stop** (`src/typing.js`): Stremio on a TV searches again on almost every letter. A search is dropped as soon as a longer version of it arrives, and the AI is only called once the text has stood still for a moment.
+4. **Ground it** (`src/tmdb.js`): for anything recent, fetch real releases inside the date range, by genre and keyword, and offer them to the model as numbered candidates.
+5. **Stream the model** (`src/llm.js`, `src/prompt.js`): the first line classifies the search, and each line after it is one title. Big searches are split into two simultaneous requests, one for the best answers and one for deeper cuts, which cuts the wait and widens the list.
+6. **Verify while streaming** (`src/search.js`): every title is looked up as soon as its line arrives. Wrong names, wrong years, unreleased titles and anything outside the filters are dropped.
+7. **Top up**: filmographies, franchises and simple filtered searches are completed from TMDB.
+8. **Answer on time**: at the time limit you get what is ready. Vercel's CDN keeps finished answers for 3 days (6 hours for recent releases), so repeats are instant. Titles that were checked before are remembered in Vercel's Runtime Cache, so later searches need fewer lookups.
 
 If the model is down, or silent for 3 seconds, the backup model starts too and the first to answer is used. If both fail, TMDB results are used where they can answer the search.
 
