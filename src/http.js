@@ -187,27 +187,30 @@ async function askQuestion(request, { config, tmdb }) {
   }
   const question = clip(input?.question, 500);
   if (!question) return json({ error: "Ask something first." }, { status: 400 });
-  const video = parseVideoId(input.type, input.id) || (await findByName(tmdb, input).catch(() => null));
-  const recap = input.recap === true;
+  const id = input.browsing === true && input.type === "series" && /^[\w:]+$/.test(input.id) ? `${input.id}:1:1` : input.id;
+  const video = parseVideoId(input.type, id) || (await findByName(tmdb, input).catch(() => null));
+  // Asked with the talk button outside the player. The page of a show names no episode.
+  const browsing = input.browsing === true;
+  const recap = input.recap === true && !browsing;
   const position = typeof input.position === "number" && input.position >= 0 && input.position < 1000 ? input.position : undefined;
   const watching = video && (await describe(tmdb, video).catch(() => null));
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
   // A TV that can be controlled sends every line with its time; the answer still only gets what was said so far.
-  const player = readPlayer(input.player);
-  const script = player ? readScript(input.script) : [];
+  const player = browsing ? { browsing } : readPlayer(input.player);
+  const script = player && !browsing ? readScript(input.script) : [];
   const at = (position || 0) * 60;
   const said = script.length ? script.filter((line) => line.at <= at + 1).map((line) => line.text).join("\n") : input.dialogue;
   const messages = buildQuestion({
     watching, question, history, spoilers: input.spoilers === true, startedAt: Number(input.startedAt) || null,
-    about: clip(input.about, 100), position, recap, tv: input.tv === true, player,
+    about: clip(input.about, 100), position, recap, tv: input.tv === true, player, browsing,
     dialogue: dialogueFrom(said, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
   const started = Date.now();
   // The question itself is private and stays out of the logs.
   // `heard` is only when dictated text changed and how long it was, to tune how soon the TV's keyboard closes.
   const heard = /^[\d m|-]{1,1500}$/.test(input.heard || "") ? input.heard : undefined;
-  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, heard, ...info, ms: Date.now() - started }));
+  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, browsing, heard, ...info, ms: Date.now() - started }));
   const title = watching ? `${watching.title} (${watching.year})${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
   const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body } : undefined;
   return new Response(answer({ config, messages, signal: request.signal, onDone, remote }), {

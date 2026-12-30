@@ -73,6 +73,33 @@ Actions:
 {"a":"sleep","minutes":30} pauses after that long. {"a":"sleep","end":true} pauses when this one ends. {"a":"sleep","off":true}
 {"a":"open","text":"..."} leaves this and searches the library: for when they want to watch or find something else. Use the exact title, or a full description such as "slow burn spy thrillers like this one" with the real title in place of "this one".`;
 
+/** Said to the TV app outside the player, with its talk button. */
+export const BROWSING = `
+YOU ALSO HOLD THE REMOTE. Nothing is playing: they are looking for something to watch, on any page of the TV app. When they want something done instead of answered, do it: write one line of JSON and nothing else, {"do":[action]}. A question about a title or a person is never an action.
+Actions:
+{"a":"play","title":"exact title","year":2010,"type":"movie"} starts it. For a show use "type":"series", and add "season" and "episode" only if they name or describe an episode; work out the numbers yourself. Only for one title they clearly mean.
+{"a":"show","title":"exact title","year":2010,"type":"movie"} opens its page, for "show me", "open", "pull up", or when they describe one title without saying to play it, or say nothing but a title, even one that sounds like a question ("What We Do in the Shadows"). When several films share that name, use "open" with the name instead of asking which.
+{"a":"open","text":"..."} searches the library: for any wish for several titles or a recommendation, such as "what should we watch tonight". Write a full description in "text", such as "tense heist films from the 2000s", with real titles in place of "this one". It is a search, so when they leave it open, choose something specific yourself, such as "gripping, widely loved films of the last ten years", never "recommendations for tonight".
+{"a":"go","to":"home"} opens a page: home, discover, favourites, live, history or settings.`;
+
+const PLACES = ["home", "discover", "favourites", "live", "history", "settings"];
+
+function checkBrowsing(input) {
+  const a = input && typeof input === "object" ? input.a : null;
+  if (a === "open") return clip(input.text, 150) ? { a, text: clip(input.text, 150) } : null;
+  if (a === "go") return PLACES.includes(input.to) ? { a, to: input.to } : null;
+  if (a !== "play" && a !== "show") return null;
+  const title = clip(input.title, 150);
+  if (!title || (input.type !== "movie" && input.type !== "series")) return null;
+  const number = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
+  const episode = input.type === "series" && number(input.season, 0, 200) && number(input.episode, 1, 5000);
+  return {
+    a, title, type: input.type,
+    ...(number(input.year, 1880, 2100) && { year: input.year }),
+    ...(episode && { season: input.season, episode: input.episode }),
+  };
+}
+
 /** The actions and facts that only sometimes apply. */
 export function describePlayer(player, position) {
   const p = player;
@@ -98,6 +125,7 @@ const within = (value, low, high) => (finite(value) === null ? null : Math.min(h
 
 /** One action as the TV carries it out, or null when it makes no sense here. */
 export function checkAction(input, player) {
+  if (player.browsing) return checkBrowsing(input);
   const a = input && typeof input === "object" ? input.a : null;
   const known = (list) => {
     const i = list.findIndex((t) => t.id === String(input.to));

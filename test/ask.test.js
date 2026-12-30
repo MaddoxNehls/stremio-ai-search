@@ -225,3 +225,23 @@ test("extra scenes come from TMDB's keywords", () => {
   assert.equal(extraScenesOf({ keywords: [{ id: 1 }] }), null);
   assert.equal(extraScenesOf(undefined), null);
 });
+
+test("the talk button outside the player: titles, pages and searches, never the player", async () => {
+  const c = config();
+  const ask = async (reply, extra = {}) => {
+    const calls = world(reply);
+    const out = await lines(await handle(new Request(`${ORIGIN}/${encryptConfig(c)}/ask/question`, {
+      method: "POST", body: JSON.stringify({ question: "do it", tv: true, browsing: true, player, ...extra }),
+    })));
+    return { out, system: calls.ai[0].messages[0].content };
+  };
+  const play = await ask('{"do":[{"a":"play","title":"The Bear","type":"series","season":2,"episode":6,"year":2022}]}');
+  assert.deepEqual(play.out[0], { do: [{ a: "play", title: "The Bear", type: "series", year: 2022, season: 2, episode: 6 }] });
+  assert.doesNotMatch(play.system, /PLAYER:|DIALOGUE is given.*WATCHING|not said what they are watching/);
+  assert.match((await ask('{"do":[{"a":"pause"}]}')).out[0].text, /can't do that here/);
+  assert.deepEqual((await ask('{"do":[{"a":"go","to":"live"}]}')).out[0], { do: [{ a: "go", to: "live" }] });
+  assert.equal((await ask('{"do":[{"a":"go","to":"/etc"}]}')).out.some((o) => o.do), false);
+  const film = await ask("Yes.", { type: "movie", id: "tt0482571" });
+  assert.match(film.system, /ON SCREEN: the page of [\s\S]*Cast: /);
+  assert.match((await ask("Yes.", { type: "series", id: "tt14452776" })).system, /page of The Bear \(2022\), a series/);
+});
