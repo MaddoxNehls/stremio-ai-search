@@ -80,3 +80,14 @@ test("unrelated searches at the same time do not disturb each other", async () =
   const [a, b] = await Promise.all([run("bank robbers"), run("sad clowns")]);
   assert.deepEqual([names(a), names(b)], [["Heat"], ["Heat"]]);
 });
+
+test("a search for shows leaves the movie row empty without calling the model", async () => {
+  const calls = install({ films: [film("Kids", "1995-07-28", { vote_count: 1700 })], ai: "Kids|1995\n" });
+  for (const query of ["kids tv shows", "kids show"]) assert.deepEqual(names(await run(query)), []);
+  assert.equal(calls.ai.length, 0);
+});
+
+test("one film never appears twice in a row, however often it is suggested", async () => {
+  install({ films: [film("Heat", "1995-12-15"), film("Ronin", "1998-09-25")], ai: "Heat|1995\nRonin|1998\nHeat|1995\nHEAT|1995\n" });
+  assert.deepEqual(names(await run("bank robbers", "movie", { ai: { ...CONFIG.ai, fast: true } })), ["Heat", "Ronin"]);
+});

@@ -49,6 +49,8 @@ test("movie or series is only decided by explicit words", () => {
   assert.equal(a("nature documentary").only, null);
   assert.equal(a("the truman show").only, null);
   assert.equal(a("movies and shows about chess").only, null);
+  for (const q of ["kids tv shows", "kids show", "tvshows for kids", "a funny show", "good show to watch"]) assert.equal(a(q).only, "series", q);
+  for (const q of ["show me something funny", "best in show", "the rocky horror picture show"]) assert.equal(a(q).only, null, q);
 });
 
 test("genres, exclusions, language and theme", () => {

@@ -32,7 +32,11 @@ export const GENRES = {
 };
 
 const MOVIE_WORDS = /\b(movies?|films?|flicks?|peliculas?|pelis?|filmes?)\b/;
-const SERIES_WORDS = /\b(tv|television|shows|series|sitcoms?|mini-?series|docuseries|k-?dramas?|telenovelas?|seasons?|tv show)\b/;
+const SERIES_WORDS = /\b(tv|t\.v\.?|tv-?shows?|television|shows|series|sitcoms?|mini-?series|docuseries|k-?dramas?|telenovelas?|seasons?|tv show)\b/;
+// A single "show" is also a verb ("show me") and part of film titles ("The Truman
+// Show"), so it needs a neighbor that makes it a kind of program.
+const ONE_SHOW =
+  /\b(?:kids?|children'?s?|family|cartoon|animated|anime|good|great|best|funny|new|old|scary|crime|comedy|drama|reality|cooking|game|a|an|some) show\b(?! (?:me|us)\b)|\bshow (?:about|where|like|to watch|for|set in)\b/;
 const NEGATION = /\b(?:no|not|without|except|excluding|exclude|non|minus)[ -]+(?:any |the )?([a-z' -]+?)(?=$|[,.;]| but | and (?!sci)| or )/g;
 const NEW_PLACES = /\bnew (york|zealand|orleans|jersey|mexico|england|delhi|wave|world|girl|age|testament|hope|year'?s?)\b/g;
 const NEXT_NOUN =
@@ -222,7 +226,7 @@ export function analyzeQuery(raw, now = new Date()) {
   const subject = like ? positive.slice(0, positive.length - like.length) : positive;
 
   const isMovie = MOVIE_WORDS.test(subject);
-  const isSeries = SERIES_WORDS.test(subject);
+  const isSeries = SERIES_WORDS.test(subject) || ONE_SHOW.test(subject);
   let genres = matchGenres(subject).filter((g) => !excludeGenres.includes(g));
   if (genres.includes("romcom")) genres = genres.filter((g) => g !== "comedy" && g !== "romance");
 
