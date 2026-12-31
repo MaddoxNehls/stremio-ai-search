@@ -4,6 +4,9 @@ import { explainStatus, LlmError, streamLines } from "./llm.js";
 import { readPlayer, readScript } from "./control.js";
 import { buildManifest, VERSION } from "./manifest.js";
 import { openMemory } from "./memory.js";
+import { refine } from "./refine.js";
+import { readReport, saveReport } from "./reports.js";
+import { spentWith, tooMany } from "./spending.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
@@ -109,7 +112,12 @@ const asks = {
   },
 
   async credits({ tmdb, params }) {
-    return { scenes: await creditsOf(tmdb, parseVideoId(params.get("type"), params.get("id"))) };
+    const id = params.get("type") === "series" ? `${params.get("id")}:1:1` : params.get("id");
+    return await creditsOf(tmdb, parseVideoId(params.get("type"), id));
+  },
+
+  async spent({ config }) {
+    return { spent: await spentWith(config.ai) };
   },
 
   async release({ tmdb, params }) {
@@ -160,6 +168,7 @@ async function moreResults(request, { config }) {
 }
 
 const MAX_LINES = 60_000; // all of a long film's dialogue
+const MAX_WATCHED = 12_000;
 const RECENT_LINES = 9000; // about the last ten minutes
 
 /** What was said so far, whole lines only, newest kept. */
@@ -182,7 +191,7 @@ async function findByName(tmdb, { type, name, year, season, episode }) {
   return found ? parseVideoId(type, `tmdb:${found.id}${series ? `:${Number(season)}:${Number(episode)}` : ""}`) : null;
 }
 
-async function askQuestion(request, { config, tmdb }) {
+async function askQuestion(request, { config, tmdb, memory }) {
   let input;
   try {
     input = await request.json();
@@ -191,6 +200,11 @@ async function askQuestion(request, { config, tmdb }) {
   }
   const question = clip(input?.question, 500);
   if (!question) return json({ error: "Ask something first." }, { status: 400 });
+  const refused = await tooMany({ household: householdOf(config), memory });
+  if (refused) {
+    console.log(JSON.stringify({ event: "question", refused: true }));
+    return json({ error: refused }, { status: 429 });
+  }
   const id = input.browsing === true && input.type === "series" && /^[\w:]+$/.test(input.id) ? `${input.id}:1:1` : input.id;
   const video = parseVideoId(input.type, id) || (await findByName(tmdb, input).catch(() => null));
   // Asked with the talk button outside the player. The page of a show names no episode.
@@ -207,6 +221,8 @@ async function askQuestion(request, { config, tmdb }) {
   const said = script.length ? script.filter((line) => line.at <= at + 1).map((line) => line.text).join("\n") : input.dialogue;
   const messages = buildQuestion({
     watching, question, history, spoilers: input.spoilers === true, startedAt: Number(input.startedAt) || null,
+    truth: browsing && input.truth === true && !!watching,
+    watched: browsing && typeof input.watched === "string" ? input.watched.replace(/"{3,}/g, '"').slice(0, MAX_WATCHED) : "",
     about: clip(input.about, 100), position, recap, tv: input.tv === true, player, browsing,
     dialogue: dialogueFrom(said, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
@@ -229,11 +245,27 @@ async function ask(request, { token, name, url }) {
   const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, memory });
   if (name === "question") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
-    return await askQuestion(request, { config, tmdb });
+    return await askQuestion(request, { config, tmdb, memory });
   }
   if (name === "more") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
     return await moreResults(request, { config });
+  }
+  if (name === "refine") {
+    if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+    const input = await request.json().catch(() => null);
+    const [search, said] = [clip(input?.search, 300), clip(input?.said, 300)];
+    if (!search || !said) return json({ error: "Invalid request." }, { status: 400 });
+    const started = Date.now();
+    const next = await refine({ ai: config.ai, search, said, signal: request.signal }).catch(() => null);
+    console.log(JSON.stringify({ event: "refine", changed: !!next, ms: Date.now() - started }));
+    return json({ search: next });
+  }
+  if (name === "report") {
+    if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+    const input = await request.json().catch(() => null);
+    if (typeof input?.text !== "string" || !input.text.trim()) return json({ error: "Invalid request." }, { status: 400 });
+    return json({ code: saveReport({ text: input.text, memory }) });
   }
   if (name === "pair") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
@@ -368,6 +400,10 @@ export async function handle(request) {
       });
     }
     if (parts.length === 2 && parts[0] === "app" && parts[1] === "tv") return json(TV_APP, { cache: cacheFor(0, 300) });
+    if (parts.length === 3 && parts[0] === "app" && parts[1] === "report") {
+      const report = await readReport(parts[2], openMemory());
+      return json(report || { error: "No report under those words." }, { status: report ? 200 : 404 });
+    }
     if (parts[0] === "pair" && parts.length === 2) return json({ token: await pairedLink({ secret: parts[1], memory: openMemory() }) });
     if (parts.length === 1 && parts[0] === "manifest.json") return json(buildManifest(origin, null), { cache: cacheFor(HOUR, HOUR) });
     if (parts.length === 2 && parts[1] === "manifest.json") {

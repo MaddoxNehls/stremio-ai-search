@@ -225,16 +225,18 @@ You get what they are looking for and every line of dialogue with its time. Work
 Answer with one line of JSON only: {"at":"the time, copied as h:mm:ss or m:ss","label":"at most 6 words naming the moment","sure":true or false}. "sure" is false when it is a guess. If it is not in this title at all, answer {"at":null}.`;
 
 /** Where a described moment is: { to, label, sure } in seconds, or null. */
-export async function findMoment({ ai, what, question, title, script, position, duration, chapters = [], signal }) {
+export async function findMoment({ ai, what, question, title, script, position, duration, chapters = [], signal, onUsage }) {
   const lines = script.map((line) => `${clock(line.at)} ${line.text}`).join("\n");
   const messages = [
     { role: "system", content: FIND },
     {
       role: "user",
       content: [
-        `TITLE: ${title}`, `They are at ${clock(position || 0)}${duration ? ` of ${clock(duration)}` : ""}.`,
+        // What stays the same through a film comes first, as the provider reads that again for a tenth of the price.
+        `TITLE: ${title}`,
         chapters.length > 1 ? `CHAPTERS: ${chapters.map((c) => `${clock(c.at)} ${c.title}`.trim()).join("; ")}` : "",
         lines ? `DIALOGUE:\n"""\n${lines}\n"""` : "There is no dialogue to go by, so use what you know about this title and its length.",
+        `They are at ${clock(position || 0)}${duration ? ` of ${clock(duration)}` : ""}.`,
         `THEY SAID: ${JSON.stringify(question)}`, `LOOKING FOR: ${what}`,
       ].filter(Boolean).join("\n\n"),
     },
@@ -242,7 +244,7 @@ export async function findMoment({ ai, what, question, title, script, position, 
   let reply = "";
   await streamLines({
     ai, messages, signal: AbortSignal.any([AbortSignal.timeout(FIND_TIMEOUT_MS), ...(signal ? [signal] : [])]),
-    patienceMs: 12_000, onLine: () => {}, onText: (text) => (reply += text),
+    patienceMs: 12_000, onLine: () => {}, onUsage, onText: (text) => (reply += text),
   });
   const json = /\{[^{}]*\}/.exec(reply)?.[0];
   if (!json) throw new LlmError("Couldn't find that moment. Ask again.");

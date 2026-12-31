@@ -76,7 +76,7 @@ async function open(ai, model, messages, signal) {
   }
 }
 
-async function* readContent(res, onSource) {
+async function* readContent(res, onSource, onUsage) {
   if (!/event-stream/.test(res.headers.get("content-type") || "")) {
     const data = await res.json();
     if (data.error) throw new LlmError("The AI provider returned an error.", Number(data.error.code) || 502);
@@ -102,6 +102,7 @@ async function* readContent(res, onSource) {
       }
       if (event.error) throw new LlmError("The AI provider returned an error.", Number(event.error.code) || 502);
       for (const note of event.choices?.[0]?.delta?.annotations || []) if (note.url_citation) onSource?.(note.url_citation);
+      if (event.usage) onUsage?.(event.usage);
       const content = event.choices?.[0]?.delta?.content;
       if (typeof content === "string" && content) yield content;
     }
@@ -117,7 +118,7 @@ async function* readContent(res, onSource) {
  * well, without giving up on the first, and whichever writes first is used. A
  * failure before the first word starts the backup at once.
  */
-export function streamLines({ ai, messages, signal, patienceMs, onLine, onText, onSource }) {
+export function streamLines({ ai, messages, signal, patienceMs, onLine, onText, onSource, onUsage }) {
   const models = [ai.model, ai.fallbackModel].filter(Boolean);
   const started = Date.now();
   const running = new Set();
@@ -146,7 +147,7 @@ export function streamLines({ ai, messages, signal, patienceMs, onLine, onText, 
         const res = await open(ai, run.model, messages, AbortSignal.any([signal, run.stop.signal]));
         let buffer = "";
         let firstTokenMs = null;
-        for await (const text of readContent(res, (source) => winner === run && onSource?.(source))) {
+        for await (const text of readContent(res, (source) => winner === run && onSource?.(source), onUsage)) {
           if (!winner) {
             winner = run;
             firstTokenMs = Date.now() - started;

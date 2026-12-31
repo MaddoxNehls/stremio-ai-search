@@ -95,7 +95,7 @@ export async function describe(tmdb, video) {
   if (!id) return null;
   const isMovie = video.type === "movie";
   const [title, episode] = await Promise.all([
-    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits,keywords" : "aggregate_credits" }),
+    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits,keywords" : "aggregate_credits,keywords" }),
     isMovie ? null : tmdb.get(`/tv/${id}/season/${video.season}/episode/${video.episode}`, { append_to_response: "credits" }).catch(() => null),
   ]);
   const regulars = episode?.credits?.cast?.length ? episode.credits.cast : (title.credits || title.aggregate_credits)?.cast || [];
@@ -123,6 +123,7 @@ export async function describe(tmdb, video) {
     composers: by(["Original Music Composer"]),
     creators: (title.created_by || []).map((c) => c.name),
     extraScenes: isMovie ? extraScenesOf(title.keywords) : null,
+    trueStory: isTrueStory(title.keywords),
   };
 }
 
@@ -134,11 +135,14 @@ export function extraScenesOf(keywords) {
   return during || after ? { during, after } : null;
 }
 
-/** The same for the TV's quiet notice, which needs nothing else. */
+const isTrueStory = (keywords) => (keywords?.keywords || keywords?.results || []).some((k) => k.id === 9672); // "based on true story"
+
+/** The same for the TV's quiet notices, which need nothing else. A show's id has no episode here. */
 export async function creditsOf(tmdb, video) {
-  if (video?.type !== "movie") return null;
-  const id = await tmdbIdOf(tmdb, video);
-  return id ? extraScenesOf(await tmdb.get(`/movie/${id}/keywords`)) : null;
+  const id = video && (await tmdbIdOf(tmdb, video));
+  if (!id) return { scenes: null, trueStory: false };
+  const keywords = await tmdb.get(`/${video.type === "movie" ? "movie" : "tv"}/${id}/keywords`);
+  return { scenes: video.type === "movie" ? extraScenesOf(keywords) : null, trueStory: isTrueStory(keywords) };
 }
 
 // TMDB's kinds of release: 1 premiere, 2 and 3 cinema, 4 digital, 5 disc, 6 television.
