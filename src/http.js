@@ -313,6 +313,13 @@ async function ask(request, { token, name, url }) {
     console.log(JSON.stringify({ event: "refine", changed: !!next, ms: Date.now() - started }));
     return json({ search: next });
   }
+  if (name === "start") {
+    if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
+    const { ms, warm, build } = await request.json().catch(() => ({}));
+    // How long the TV took to its first picture, not of what.
+    if (Number.isFinite(ms)) console.log(JSON.stringify({ event: "start", ms: Math.round(ms), warm: warm === true, build: Number(build) || 0 }));
+    return json({ ok: true });
+  }
   if (name === "report") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
     const input = await request.json().catch(() => null);

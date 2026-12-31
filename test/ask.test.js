@@ -270,3 +270,17 @@ test("the talk button outside the player: titles, pages and searches, never the 
   assert.match(film.system, /ON SCREEN: the page of [\s\S]*Cast: /);
   assert.match((await ask("Yes.", { type: "series", id: "tt14452776" })).system, /page of The Bear \(2022\), a series/);
 });
+
+test("a start's time is logged without saying of what", async () => {
+  const logged = [];
+  const { log } = console;
+  console.log = (line) => logged.push(line);
+  const send = (body) => handle(new Request(`${ORIGIN}/${encryptConfig(config())}/ask/start`, { method: "POST", body: JSON.stringify(body) }));
+  try {
+    assert.equal((await send({ ms: 812.4, warm: true, build: 8, title: "Memento" })).status, 200);
+    await send({ ms: "x" });
+  } finally {
+    console.log = log;
+  }
+  assert.deepEqual(logged, ['{"event":"start","ms":812,"warm":true,"build":8}']);
+});
