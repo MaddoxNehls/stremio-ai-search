@@ -95,6 +95,12 @@ test("only a win of a big award makes the line", async () => {
   assert.deepEqual(once, { scores: [{ source: "tomatoes", value: 93, scale: 100 }], win: { award: "oscar", count: 7 }, complete: true });
   await factsOf({ memory: shared, video, key: "mine" });
   assert.equal(asked, 2);
+  // Turned away once, it asks again.
+  const answer = globalThis.fetch;
+  let refused = 0;
+  globalThis.fetch = async (url) => (String(url).includes("mdblist") && !refused++ ? new Response("", { status: 429 }) : answer(url));
+  assert.equal((await factsOf({ memory: memory(), video, key: "mine" })).complete, true);
+  globalThis.fetch = answer;
   // Without a key there is still IMDb's.
   const keyless = await factsOf({ memory: memory(), video, key: "" });
   assert.deepEqual([keyless.scores, keyless.complete], [[{ source: "imdb", value: 8.3, scale: 10 }], false]);

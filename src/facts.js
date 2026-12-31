@@ -8,6 +8,9 @@ const WEEK = 7 * 86_400;
 const DAY = 86_400;
 const WAIT_MS = 6000;
 
+/** MDBList turns a title away now and then when several are asked at once. */
+const again = (find) => find().catch(() => new Promise((r) => setTimeout(r, 400)).then(find));
+
 async function read(url) {
   const res = await fetch(url, { signal: AbortSignal.timeout(WAIT_MS) });
   if (res.ok) return await res.json();
@@ -63,7 +66,7 @@ export async function factsOf({ tmdb, memory, video, key = process.env.MDBLIST_K
     }).catch(() => null),
     key
       ? kept("scores", DAY, async () => {
-        const data = await read(`https://api.mdblist.com/imdb/${video.type === "movie" ? "movie" : "show"}/${imdb}?apikey=${encodeURIComponent(key)}`);
+        const data = await again(() => read(`https://api.mdblist.com/imdb/${video.type === "movie" ? "movie" : "show"}/${imdb}?apikey=${encodeURIComponent(key)}`));
         return { list: scoresFrom(data) };
       }).catch(() => null)
       : null,
