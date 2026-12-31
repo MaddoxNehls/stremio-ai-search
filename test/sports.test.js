@@ -19,13 +19,13 @@ const event = (id, away, home, { state = "pre", at = now + 36e5, name = "STATUS_
 const league = (id) => LEAGUES.find((l) => l.id === id);
 
 test("a game on now says where it stands, never how it stands", () => {
-  const [game] = readGames(league("nfl"), { events: [event("1", "Commanders", "Jaguars", { state: "in", period: 3, clock: "6:12", scores: ["34", "31"] })] });
+  const [game] = readGames(league("nfl"), { events: [event("1", "Commanders", "Jaguars", { state: "in", period: 3, clock: "6:12", scores: ["48", "45"] })] });
   assert.equal(game.title, "Commanders at Jaguars");
   assert.equal(game.standing, "3rd quarter, 6:12 left");
   assert.equal(game.close, true);
   assert.deepEqual(game.on, ["ESPN"]);
-  assert.deepEqual(game.score, { home: 31, away: 34 });
-  assert.doesNotMatch(JSON.stringify({ ...game, score: undefined, home: { ...game.home, color: "" }, away: { ...game.away, color: "" } }), /34|31/);
+  assert.deepEqual(game.score, { home: 45, away: 48 });
+  assert.doesNotMatch(JSON.stringify({ ...game, score: undefined, home: { ...game.home, color: "" }, away: { ...game.away, color: "" } }), /48|45/);
 });
 
 test("standings of other sports read as people say them", () => {
