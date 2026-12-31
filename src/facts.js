@@ -1,7 +1,8 @@
 /**
  * What the TV shows beside a title besides its description: scores, and the
  * one line for a big award. Awards come from Cinemeta, which needs no key.
- * Scores need a free MDBList key in MDBLIST_KEY (1000 titles a day).
+ * Scores need a free MDBList key in MDBLIST_KEY (1000 titles a day); without
+ * it, or while MDBList doesn't answer, there is only Cinemeta's IMDb score.
  */
 const WEEK = 7 * 86_400;
 const DAY = 86_400;
@@ -56,9 +57,9 @@ export async function factsOf({ tmdb, memory, video, key = process.env.MDBLIST_K
     return found;
   };
   const [win, scores] = await Promise.all([
-    kept("award", WEEK, async () => {
+    kept("award2", WEEK, async () => {
       const { meta } = await read(`https://v3-cinemeta.strem.io/meta/${video.type}/${imdb}.json`);
-      return { win: bigWin(meta?.awards) };
+      return { win: bigWin(meta?.awards), imdb: Number(meta?.imdbRating) || null };
     }).catch(() => null),
     key
       ? kept("scores", DAY, async () => {
@@ -67,5 +68,6 @@ export async function factsOf({ tmdb, memory, video, key = process.env.MDBLIST_K
       }).catch(() => null)
       : null,
   ]);
-  return { scores: scores?.list || [], win: win?.win || null, complete: !!win && !!scores };
+  const imdbOnly = win?.imdb ? [{ source: "imdb", value: win.imdb, scale: 10 }] : [];
+  return { scores: scores?.list?.length ? scores.list : imdbOnly, win: win?.win || null, complete: !!win && !!scores };
 }

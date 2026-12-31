@@ -86,7 +86,7 @@ test("only a win of a big award makes the line", async () => {
   let asked = 0;
   globalThis.fetch = async (url) => {
     asked++;
-    if (String(url).includes("cinemeta")) return Response.json({ meta: { awards: "Won 7 Oscars. 1 win" } });
+    if (String(url).includes("cinemeta")) return Response.json({ meta: { awards: "Won 7 Oscars. 1 win", imdbRating: "8.3" } });
     assert.match(String(url), /mdblist\.com\/imdb\/movie\/tt15398776\?apikey=mine$/);
     return Response.json({ ratings: [{ source: "tomatoes", value: 93 }] });
   };
@@ -95,5 +95,7 @@ test("only a win of a big award makes the line", async () => {
   assert.deepEqual(once, { scores: [{ source: "tomatoes", value: 93, scale: 100 }], win: { award: "oscar", count: 7 }, complete: true });
   await factsOf({ memory: shared, video, key: "mine" });
   assert.equal(asked, 2);
-  assert.equal((await factsOf({ memory: memory(), video, key: "" })).complete, false);
+  // Without a key there is still IMDb's.
+  const keyless = await factsOf({ memory: memory(), video, key: "" });
+  assert.deepEqual([keyless.scores, keyless.complete], [[{ source: "imdb", value: 8.3, scale: 10 }], false]);
 });
