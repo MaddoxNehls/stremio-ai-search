@@ -59,6 +59,9 @@ const timeOf = (stamp) => {
   return Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6] || 0) - shift;
 };
 
+/** Text cut after a whole word. */
+const shorten = (text) => text.length <= MAX_TEXT ? text : `${text.slice(0, MAX_TEXT).replace(/[\s,;:.-]*\S*$/, "")}…`;
+
 /** Programmes of the wanted channels between two times, by channel. */
 export function readGuide(text, wanted, from, to) {
   const out = new Map();
@@ -72,7 +75,7 @@ export function readGuide(text, wanted, from, to) {
     const title = part("title");
     if (!title) continue;
     if (!out.has(channel)) out.set(channel, []);
-    out.get(channel).push({ start, stop, title, part: part("sub-title"), about: part("desc").slice(0, MAX_TEXT), icon: plain(/<icon[^>]*src="(https:[^"]{1,300})"/.exec(m[2])?.[1] ?? "") });
+    out.get(channel).push({ start, stop, title, part: part("sub-title"), about: shorten(part("desc")), icon: plain(/<icon[^>]*src="(https:[^"]{1,300})"/.exec(m[2])?.[1] ?? "") });
   }
   for (const list of out.values()) list.sort((a, b) => a.start - b.start);
   return out;
@@ -245,7 +248,10 @@ const preview = (c) => ({
   id: c.id, type: "tv", name: c.name, logo: c.logo || undefined, poster: c.logo || undefined, posterShape: "square",
   channelNumber: c.number, genres: [c.group],
 });
-const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.start < to).map((p) => ({
+/** A game goes by who plays, not by its league: "Lakers at Kings", then "NBA Basketball". */
+const named = ({ title, part }) => /\S\s(at|vs?\.?|@)\s\S/i.test(part) && part.length <= 70 ? { title: part, part: title } : { title, part };
+
+const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.start < to).map((p) => (c.group === "Sports" ? { ...p, ...named(p) } : p)).map((p) => ({
   id: `${c.id}:${Math.floor(p.start / 1000)}`, title: p.title, startTime: new Date(p.start).toISOString(), endTime: new Date(p.stop).toISOString(),
   overview: [p.part && p.part !== p.title ? p.part : "", p.about].filter(Boolean).join(". ").replace(/([.!?])\.\s/g, "$1 ") || undefined, thumbnail: p.icon || undefined, genres: [c.group],
 }));

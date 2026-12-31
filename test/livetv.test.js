@@ -59,3 +59,12 @@ test("a channel plays from every service that has it, cable from its own add-on"
   assert.deepEqual(liveStreams(live, "ustv-1", BASE, now).streams, []);
   assert.deepEqual(liveManifest("https://x", "all").idPrefixes, ["livetv:"]);
 });
+
+test("a game goes by who plays, and long text ends after a whole word", () => {
+  const long = `${"Round ball and long passes ".repeat(20)}end.`;
+  const guide = `<tv>${programme("s1", now - 18e5, 120, "NBA Basketball", `<sub-title>Lakers at Kings</sub-title><desc>${long}</desc>`)}</tv>`;
+  const games = { at: now, channels: choose({ sources: [source(entry("s1", "NFL Channel", "https://jmp2.uk/stvp-1"), guide)], now }) };
+  const [game] = liveMeta(games, "livetv:nflchannel").meta.videos;
+  assert.equal(game.title, "Lakers at Kings");
+  assert.match(game.overview, /^NBA Basketball\. Round ball .*\s(Round|ball|and|long|passes)…$/);
+});
