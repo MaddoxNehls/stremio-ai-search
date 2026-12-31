@@ -110,7 +110,7 @@ async function toMeta(details, type, config, memory) {
     name: displayTitle(details),
     poster: await posterFor(config.posters, imdbId, details.poster_path, memory),
     posterShape: "poster",
-    background: tmdbImage(details.backdrop_path, "w1280"),
+    background: tmdbImage(details.backdrop_path, "original"),
     description: details.overview || undefined,
     releaseInfo: yearsOf(details, type) || undefined,
     genres: genreNames(details),
