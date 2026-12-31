@@ -83,15 +83,18 @@ Actions:
 {"a":"go","to":"home"} opens a page: home, discover, favourites, live, history or settings.`;
 const TELL = `{"a":"tell","title":"exact title","year":2026,"type":"movie"} tells them once a good copy of a film is out, for "let me know when it's out" or "tell me when I can watch it at home". Films only.`;
 
-/** Apps before build 7 know no `tell`. */
-export const browsingPrompt = (build) => (build >= 7 ? `${BROWSING}\n${TELL}` : BROWSING);
+const SCENE = `When they want a certain scene of a title ("play the docking scene in Interstellar", "the part where..."), use "play" with "moment":"..." added: that scene described as fully as you can, with names. For a show, add the season and episode it is in.
+"go" also knows sports: the page with games on now and next.`;
+
+/** Apps before build 7 know no `tell`, and before build 8 no scenes or sports page. */
+export const browsingPrompt = (build) => [BROWSING, build >= 7 && TELL, build >= 8 && SCENE].filter(Boolean).join("\n");
 
 const PLACES = ["home", "discover", "favourites", "live", "history", "settings"];
 
 function checkBrowsing(input, build) {
   const a = input && typeof input === "object" ? input.a : null;
   if (a === "open") return clip(input.text, 150) ? { a, text: clip(input.text, 150) } : null;
-  if (a === "go") return PLACES.includes(input.to) ? { a, to: input.to } : null;
+  if (a === "go") return PLACES.includes(input.to) || (input.to === "sports" && build >= 8) ? { a, to: input.to } : null;
   if (a !== "play" && a !== "show" && a !== "tell") return null;
   const title = clip(input.title, 150);
   if (a === "tell" && (input.type === "series" || !(build >= 7))) return null;
@@ -102,6 +105,7 @@ function checkBrowsing(input, build) {
     a, title, type: input.type,
     ...(number(input.year, 1880, 2100) && { year: input.year }),
     ...(episode && { season: input.season, episode: input.episode }),
+    ...(a === "play" && build >= 8 && clip(input.moment, 200) && { moment: clip(input.moment, 200) }),
   };
 }
 

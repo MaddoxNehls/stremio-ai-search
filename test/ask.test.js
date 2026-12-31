@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, install } from "./fakes.js";
 import { buildQuestion, modelFor } from "../src/ask.js";
-import { checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
+import { browsingPrompt, checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
 import { encryptConfig } from "../src/config.js";
 import { handle } from "../src/http.js";
 import { extraScenesOf, noteStarted, parseVideoId, plainCharacter, releaseDates, whatIsPlaying } from "../src/watching.js";
@@ -204,6 +204,21 @@ test("a described moment is found in the whole dialogue", async () => {
   })));
   assert.deepEqual(out[0], { do: [{ a: "seek", to: 3998, label: "The secret comes out", sure: true }] });
   assert.match(calls.ai[1].messages[1].content, /1:06:40 The secret is the double/);
+  // Asked for before it played, nothing but the search for it is paid for.
+  const again = world(() => '{"at":"1:06:40","label":"The secret comes out","sure":true}');
+  const found = await lines(await handle(new Request(`${ORIGIN}/${encryptConfig(c)}/ask/question`, {
+    method: "POST", body: JSON.stringify({ type: "movie", id: "tt0482571", question: "the secret", find: "the secret", position: 0, tv: true, player, script }),
+  })));
+  assert.deepEqual([found[0].do[0].to, again.ai.length], [3998, 1]);
+});
+
+test("a scene and the sports page are only for apps that know them", () => {
+  const play = { a: "play", title: "Interstellar", type: "movie", moment: "the docking" };
+  assert.equal(checkAction(play, { browsing: true, build: 8 }).moment, "the docking");
+  assert.equal(checkAction(play, { browsing: true, build: 7 }).moment, undefined);
+  assert.equal(checkAction({ ...play, a: "show" }, { browsing: true, build: 8 }).moment, undefined);
+  assert.deepEqual([checkAction({ a: "go", to: "sports" }, { browsing: true, build: 8 }), checkAction({ a: "go", to: "sports" }, { browsing: true, build: 7 })], [{ a: "go", to: "sports" }, null]);
+  assert.doesNotMatch(browsingPrompt(7), /moment|sports/);
 });
 
 test("actions: times, limits and odd replies", () => {

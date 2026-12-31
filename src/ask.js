@@ -131,7 +131,8 @@ export function answer({ config, messages, signal, onDone, remote }) {
           onText: (text) => ((begun = true), remote ? (reply += text) : send({ text })),
           onSource: ({ url, title }) => /^https:\/\//.test(url || "") && sources.size < 3 && sources.set(url, String(title || "").slice(0, 120)),
         });
-        const info = await write(ai).catch((error) => {
+        if (remote?.find) reply = JSON.stringify({ do: [{ a: "find", what: remote.find }] });
+        const info = remote?.find ? { scene: true } : await write(ai).catch((error) => {
           // Without web search an answer is still likely, so its absence is no reason to fail.
           if (begun || until.aborted || !ai.body?.tools || ![400, 404, 422].includes(error.status)) throw error;
           return write({ ...ai, body: config.ai.body });

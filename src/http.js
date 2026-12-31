@@ -159,7 +159,10 @@ const asks = {
     const which = params.get("which");
     if (which === "top") return await topTen({ tmdb, memory });
     if (which === "home") return { films: await newAtHome({ tmdb, memory }) };
-    if (which === "soon") return { films: await comingSoon({ tmdb, memory }) };
+    if (which === "soon") {
+      const trailerOf = async (imdb) => (await extrasOf({ imdb, type: "movie", memory })).trailers[0];
+      return { films: await comingSoon({ tmdb, memory, trailerOf }) };
+    }
     return { films: [] };
   },
 
@@ -279,7 +282,9 @@ async function askQuestion(request, { config, tmdb, memory }) {
   const heard = /^[\d m|-]{1,1500}$/.test(input.heard || "") ? input.heard : undefined;
   const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, browsing, heard, ...info, ms: Date.now() - started }));
   const title = watching ? `${watching.title} (${watching.year})${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
-  const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body } : undefined;
+  // A scene asked for before it played is only looked for, without asking first what they want.
+  const find = player && !browsing && !recap ? clip(input.find, 200) : "";
+  const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body, find } : undefined;
   return new Response(answer({ config, messages, signal: request.signal, onDone, remote }), {
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Referrer-Policy": "no-referrer" },
   });

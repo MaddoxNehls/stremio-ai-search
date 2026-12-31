@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sortExtras } from "../src/extras.js";
-import { newAtHome, seriesOf, topTen } from "../src/charts.js";
+import { comingSoon, newAtHome, seriesOf, topTen } from "../src/charts.js";
 import { gamesOf, glow, LEAGUES, placeGames, readGames } from "../src/sports.js";
 
 const now = Date.UTC(2026, 11, 31, 4);
@@ -92,4 +92,16 @@ test("lists hold only titles with an IMDb number", async () => {
   const get = async (_url, { body }) => (/SHOW/.test(body) ? new Response("", { status: 500 }) : new Response(JSON.stringify({ data: { streamingCharts: { edges: [{ node: { content: { title: "A", originalReleaseYear: 2026, externalIds: { imdbId: "tt1", tmdbId: "1" } } } }, { node: { content: { title: "B", externalIds: { tmdbId: "7" } } } }] } } })));
   const top = await topTen({ tmdb, memory: none, now, get });
   assert.deepEqual([top.movies.map((m) => m.id), top.series], [["tt1", "tt000007"], []]);
+});
+
+test("the reel holds only films still to come that have a trailer, the next one first", async () => {
+  const dates = { 1: "2027-03-01", 2: "2027-01-10", 3: "2027-02-01", 4: "2026-12-01" };
+  const art = { poster_path: "/p", backdrop_path: "/b" };
+  const tmdb = {
+    discover: async (_type, { page }) => (page === "1" ? [1, 2, 3, 4].map((id) => ({ id, release_date: dates[id], ...art })) : []),
+    details: async (_type, id) => ({ id, title: `Film ${id}`, imdb_id: `tt00000${id}`, release_date: dates[id], overview: "", ...art }),
+  };
+  const trailerOf = async (id) => { if (id === "tt000003") throw new Error("down"); return { url: `https://x/${id}.mp4` }; };
+  const films = await comingSoon({ tmdb, memory: none, now, trailerOf });
+  assert.deepEqual(films.map((f) => [f.id, f.trailer.url]), [["tt000002", "https://x/tt000002.mp4"], ["tt000001", "https://x/tt000001.mp4"]]);
 });
