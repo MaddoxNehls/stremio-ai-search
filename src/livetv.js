@@ -168,48 +168,13 @@ export async function readSources(now, get = download) {
   return { cable: cable || undefined, sources: read.filter(Boolean) };
 }
 
-const GONE = new Set([404, 410]);
-const PROBE_MS = 6000;
-const PROBES = 60;
-
-/** Addresses their service says are gone. One that turns this server away may well answer a TV. */
-export async function goneOf(urls, ask = (url) => fetch(url, { signal: AbortSignal.timeout(PROBE_MS), headers: { "User-Agent": "Mozilla/5.0" } })) {
-  const statuses = new Map();
-  const queue = [...urls];
-  await Promise.all(Array.from({ length: PROBES }, async () => {
-    for (let url; (url = queue.pop()); ) {
-      const status = await ask(url).then(async (res) => (await res.body?.cancel(), res.status), () => 0);
-      statuses.set(url, status);
-    }
-  }));
-  const kinds = {};
-  const kindOf = (url) => /^https:\/\/([^/]+\/(?:[a-z]+-)?)/.exec(url)?.[1] || "?";
-  for (const [url, status] of statuses) (kinds[kindOf(url)] ??= {})[status] = (kinds[kindOf(url)][status] || 0) + 1;
-  // Many gone at once is the service's trouble, not the channels'.
-  const gone = new Set([...statuses].filter(([url, status]) => {
-    const kind = kinds[kindOf(url)];
-    const all = Object.values(kind).reduce((a, b) => a + b, 0);
-    return GONE.has(status) && [...GONE].reduce((n, s) => n + (kind[s] || 0), 0) < Math.max(3, all / 4);
-  }).map(([url]) => url));
-  return { gone, kinds };
-}
-
 /** Below this the services had a bad moment, and an older list is better. */
 const ENOUGH = 60;
 
-export async function buildLive({ now = Date.now(), get, probe = false }) {
-  const { sources, cable } = await readSources(now, get);
-  let kinds;
-  if (probe) {
-    const urls = choose({ sources, cable, now }).flatMap((c) => c.urls || []);
-    const found = await goneOf(urls);
-    kinds = found.kinds;
-    for (const s of sources) s.entries = s.entries.filter((e) => !found.gone.has(e.url));
-    kinds.gone = [...found.gone].length;
-  }
-  const channels = choose({ sources, cable, now });
+export async function buildLive({ now = Date.now(), get } = {}) {
+  const channels = choose({ ...(await readSources(now, get)), now });
   if (channels.length < ENOUGH) throw new Error(`Only ${channels.length} channels`);
-  return { at: now, channels, kinds };
+  return { at: now, channels };
 }
 
 // --- The add-on ----------------------------------------------------------------
@@ -246,12 +211,12 @@ const partKey = (i) => `live1:${i}`;
 let held;
 let building;
 
-function build(memory, probe) {
+function build(memory) {
   const started = Date.now();
-  building ??= buildLive({ probe }).then((live) => {
+  building ??= buildLive().then((live) => {
     held = live;
     GROUPS.forEach((group, i) => memory.set(partKey(i), pack({ at: live.at, channels: live.channels.filter((c) => c.group === group) }), KEEP_SECONDS));
-    console.log(JSON.stringify({ event: "livetv", channels: live.channels.length, cable: live.channels.filter((c) => !c.urls).length, ms: Date.now() - started, probed: live.kinds }));
+    console.log(JSON.stringify({ event: "livetv", channels: live.channels.length, cable: live.channels.filter((c) => !c.urls).length, ms: Date.now() - started }));
     return live;
   }).finally(() => (building = undefined));
   return building;
@@ -266,10 +231,10 @@ async function stored(memory) {
 
 /** Every channel as last built. An old list still answers at once, and is made again behind it. */
 export async function liveOf({ memory, later = () => {}, fresh = false }) {
-  if (fresh) return await build(memory, true);
+  if (fresh) return await build(memory);
   if (!held || Date.now() - held.at > FRESH) held = (await stored(memory)) || held;
-  if (!held) return await build(memory, false);
-  if (Date.now() - held.at > FRESH) later(build(memory, true).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
+  if (!held) return await build(memory);
+  if (Date.now() - held.at > FRESH) later(build(memory).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
   return held;
 }
 
@@ -313,11 +278,14 @@ export function liveMeta(live, id) {
 
 const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], [/\/rok-/, "The Roku Channel"], [/tubi/, "Tubi"]];
 
-export function liveStreams(live, id, now = Date.now()) {
+/** Through here, as players tell a live channel by an address that ends in .m3u8. */
+export const liveAddress = (live, key, n) => channelIn(live, `${FREE}${key}`)?.urls?.[n];
+
+export function liveStreams(live, id, base, now = Date.now()) {
   const c = channelIn(live, id);
   if (!c?.urls) return { streams: [] };
   // A programme's own id plays the channel while it is on.
   const start = Number(id.slice(c.id.length + 1)) * 1000;
   if (start && !c.programmes.some((p) => Math.abs(p.start - start) < 1000 && p.start <= now && p.stop > now)) return { streams: [] };
-  return { streams: c.urls.map((url) => ({ url, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" })) };
+  return { streams: c.urls.map((url, n) => ({ url: `${base}/go/${encodeURIComponent(c.id.slice(FREE.length))}/${n}.m3u8`, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" })) };
 }

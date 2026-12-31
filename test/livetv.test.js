@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choose, goneOf, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, readGuide, readList } from "../src/livetv.js";
+import { choose, liveAddress, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, readGuide, readList } from "../src/livetv.js";
 
+const BASE = "https://x/live/all";
 const now = Date.UTC(2026, 11, 31, 1, 30);
 const stamp = (at) => `${new Date(at).toISOString().replace(/\D/g, "").slice(0, 14)} +0000`;
 const programme = (channel, from, minutes, title, more = "") => `<programme start="${stamp(from)}" stop="${stamp(from + minutes * 60_000)}" channel="${channel}"><title>${title}</title>${more}</programme>`;
@@ -48,16 +49,13 @@ test("a day of the guide carries programmes, a plain list does not", () => {
 });
 
 test("a channel plays from every service that has it, cable from its own add-on", () => {
-  assert.deepEqual(liveStreams(live, "livetv:nflchannel", now).streams.map((s) => s.description), ["Samsung TV Plus", "Pluto TV"]);
+  assert.deepEqual(liveStreams(live, "livetv:nflchannel", BASE, now).streams.map((s) => s.description), ["Samsung TV Plus", "Pluto TV"]);
+  assert.equal(liveStreams(live, "livetv:nflchannel", BASE, now).streams[1].url, `${BASE}/go/nflchannel/1.m3u8`);
+  assert.equal(liveAddress(live, "nflchannel", 1), "https://jmp2.uk/plu-1.m3u8");
+  assert.equal(liveAddress(live, "nflchannel", 7), undefined);
   const start = (now - 18e5) / 1000;
-  assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, now).streams.length, 2);
-  assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, now).streams.length, 0);
-  assert.deepEqual(liveStreams(live, "ustv-1", now).streams, []);
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, BASE, now).streams.length, 2);
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, BASE, now).streams.length, 0);
+  assert.deepEqual(liveStreams(live, "ustv-1", BASE, now).streams, []);
   assert.deepEqual(liveManifest("https://x", "all").idPrefixes, ["livetv:"]);
-});
-
-test("addresses that are gone are dropped, unless a whole service fails", async () => {
-  const urls = Array.from({ length: 12 }, (_, i) => `https://jmp2.uk/stvp-${i}`).concat(Array.from({ length: 12 }, (_, i) => `https://jmp2.uk/plu-${i}`));
-  const { gone } = await goneOf(urls, async (url) => new Response(null, { status: url.includes("plu-") || url.endsWith("-3") ? 404 : 200 }));
-  assert.deepEqual([...gone], ["https://jmp2.uk/stvp-3"]);
 });

@@ -8,7 +8,7 @@ import { refine } from "./refine.js";
 import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
 import { factsOf } from "./facts.js";
-import { isTown, liveCatalog, liveIn, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
+import { isTown, liveAddress, liveCatalog, liveIn, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
@@ -387,18 +387,22 @@ async function live({ parts, origin }) {
     // Once an hour at most, whoever asks.
     if (await memory.get("live-refresh")) return json({ ok: true, fresh: true });
     memory.set("live-refresh", 1, HOUR);
-    const { channels, kinds } = await liveOf({ memory, fresh: true });
-    return json({ ok: true, channels: channels.length, kinds });
+    const { channels } = await liveOf({ memory, fresh: true });
+    return json({ ok: true, channels: channels.length });
   }
   const [, town, resource, type, ...rest] = parts;
   if (!isTown(town)) return json({ error: "Not found" }, { status: 404 });
   if (resource === "manifest.json" && parts.length === 3) return json(liveManifest(origin, town), { cache: cacheFor(HOUR, HOUR) });
+  if (resource === "go" && parts.length === 5 && /^\d\.m3u8$/.test(rest[0])) {
+    const address = liveAddress(await liveOf({ memory, later: memory.later }), decodeURIComponent(type), Number(rest[0][0]));
+    return address ? new Response(null, { status: 302, headers: { ...CORS, Location: address, "Cache-Control": "no-store" } }) : json({ error: "Not found" }, { status: 404 });
+  }
   if (type !== "tv" || !rest.length || !rest.at(-1).endsWith(".json")) return json({ error: "Not found" }, { status: 404 });
   const [id, extra = ""] = rest.join("/").slice(0, -5).split("/");
   const now = liveIn(await liveOf({ memory, later: memory.later }), town);
   if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra)), { cache: cacheFor(300, HOUR, HOUR) });
   if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id)), { cache: cacheFor(300, HOUR) });
-  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id)), { cache: cacheFor(0, 60) });
+  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${town}`), { cache: cacheFor(0, 60) });
   return json({ error: "Not found" }, { status: 404 });
 }
 
