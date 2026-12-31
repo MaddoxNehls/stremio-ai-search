@@ -36,7 +36,9 @@ test("only channels with something on and something to play are listed", () => {
 test("Samsung's logos are read from where they are, not through its shrinker", () => {
   const inner = "https://tvpnlogopus.samsungcloud.tv/platform/image/a/SQUARE.png";
   assert.equal(readList(entry("a", "A", "https://x/a", `https://tvpdotcomdynamiclogopus.samsungcloud.tv/resize?url=${inner}&h=250`))[0].logo, inner);
+  assert.equal(readList(entry("a", "A", "https://x/a", "https://images.pluto.tv/channels/5/colorLogoPNG_17.png"))[0].logo, "https://images.pluto.tv/channels/5/thumbnail.jpg");
   assert.equal(readList(entry("a", "A", "https://x/a", "https://x/a.png"))[0].logo, "https://x/a.png");
+  assert.equal(liveMeta(live, "livetv:nflchannel", "https://me").meta.logo, "https://me/_vercel/image?w=320&q=90&url=https%3A%2F%2Fx%2Fnfl.png");
 });
 
 test("a day of the guide carries programmes, a plain list does not", () => {

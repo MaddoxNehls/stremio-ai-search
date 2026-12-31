@@ -11,8 +11,8 @@ const GUIDES = "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master";
 export const SOURCES = [
   { name: "samsung", list: `${LISTS}/samsungtvplus_us.m3u`, guide: `${GUIDES}/SamsungTVPlus/us.xml.gz` },
   { name: "pluto", list: `${LISTS}/plutotv_us.m3u`, guide: `${GUIDES}/PlutoTV/us.xml.gz` },
-  { name: "roku", list: `${LISTS}/roku_all.m3u`, guide: `${GUIDES}/Roku/all.xml.gz` },
   { name: "tubi", list: `${LISTS}/tubi_all.m3u`, guide: `${LISTS}/tubi_epg.xml` },
+  { name: "roku", list: `${LISTS}/roku_all.m3u`, guide: `${GUIDES}/Roku/all.xml.gz` },
 ];
 const CABLE_LIST = "https://raw.githubusercontent.com/yowmamasita/usa-tv-next/main/catalog/tv/all.json";
 const CABLE_GUIDE = "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz";
@@ -32,8 +32,14 @@ const plain = (text) => text.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&(?:lt|g
   return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
 }).trim();
 
-/** Samsung's picture shrinker is blocked on many home networks; the picture behind it isn't. */
-const SHRUNK = /^https:\/\/tvpdotcomdynamiclogopus\.samsungcloud\.tv\/resize\?url=(https:.+?)(?:&h=\d+)?$/;
+/**
+ * A channel's square picture, made to be one: Samsung's from where it is, as
+ * its shrinker is blocked on many home networks, and Pluto's instead of the
+ * small lettering its list gives.
+ */
+const squared = (logo) => logo
+  .replace(/^https:\/\/tvpdotcomdynamiclogopus\.samsungcloud\.tv\/resize\?url=(https:.+?)(?:&h=\d+)?$/, "$1")
+  .replace(/^(https:\/\/images\.pluto\.tv\/channels\/[^/]+\/)colorLogoPNG[^/]*\.png$/, "$1thumbnail.jpg");
 
 /** The entries of a playlist, with only what is needed here. */
 export function readList(text) {
@@ -44,7 +50,7 @@ export function readList(text) {
     if (line.startsWith("#EXTINF:")) {
       const at = (name) => new RegExp(`(?<![\\w-])${name}="([^"]*)"`).exec(line)?.[1] ?? "";
       const name = line.slice(line.lastIndexOf('"') + 1).replace(/^[^,]*,/, "").trim();
-      info = { id: at("tvg-id"), logo: at("tvg-logo").replace(SHRUNK, "$1"), name };
+      info = { id: at("tvg-id"), logo: squared(at("tvg-logo")), name };
     } else if (info && /^https?:\/\//.test(line)) {
       if (info.name) out.push({ ...info, url: line });
       info = null;
@@ -200,7 +206,7 @@ export const liveManifest = (origin) => ({
 // Kept in parts, as one stored value may be 2 MB at most.
 const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
-const partKey = (i) => `live2:${i}`;
+const partKey = (i) => `live3:${i}`;
 
 let held;
 let building;
@@ -232,8 +238,11 @@ export async function liveOf({ memory, later = () => {}, fresh = false }) {
   return held;
 }
 
-const preview = (c) => ({
-  id: c.id, type: "tv", name: c.name, logo: c.logo || undefined, poster: c.logo || undefined, posterShape: "square",
+/** Every logo comes small and from here, as they are up to 1920 pixels wide where they are. */
+const small = (logo, origin) => (logo ? `${origin}/_vercel/image?w=320&q=90&url=${encodeURIComponent(logo)}` : undefined);
+
+const preview = (c, origin) => ({
+  id: c.id, type: "tv", name: c.name, logo: small(c.logo, origin), poster: small(c.logo, origin), posterShape: "square",
   channelNumber: c.number, genres: [c.group],
 });
 const TEAM = String.raw`(?:the )?(?:No\. ?\d+ )?([A-Z0-9][\w.'’&-]*(?: (?:of|[A-Z0-9][\w.'’&-]*))*)(?: \([^)]*\))?`;
@@ -263,7 +272,7 @@ const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.st
 }));
 
 /** A page of channels; with a day, their programmes too. */
-export function liveCatalog(live, params) {
+export function liveCatalog(live, params, origin) {
   let list = live.channels;
   const ids = params.get("ids");
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") ? Date.parse(params.get("date")) : NaN;
@@ -277,15 +286,15 @@ export function liveCatalog(live, params) {
     const skip = Math.max(0, Number(params.get("skip")) || 0);
     list = list.slice(skip, skip + PAGE);
   }
-  if (Number.isNaN(day)) return { metas: list.map(preview) };
-  return { metasDetailed: list.map((c) => ({ ...preview(c), videos: videos(c, day, day + 24 * HOUR) })) };
+  if (Number.isNaN(day)) return { metas: list.map((c) => preview(c, origin)) };
+  return { metasDetailed: list.map((c) => ({ ...preview(c, origin), videos: videos(c, day, day + 24 * HOUR) })) };
 }
 
 const channelIn = (live, id) => live.channels.find((c) => id === c.id || id.startsWith(`${c.id}:`));
 
-export function liveMeta(live, id) {
+export function liveMeta(live, id, origin) {
   const c = channelIn(live, id);
-  return { meta: c ? { ...preview(c), description: c.group, videos: videos(c, 0, Infinity) } : null };
+  return { meta: c ? { ...preview(c, origin), description: c.group, videos: videos(c, 0, Infinity) } : null };
 }
 
 const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], [/\/rok-/, "The Roku Channel"], [/tubi/, "Tubi"]];

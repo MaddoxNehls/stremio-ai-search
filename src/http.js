@@ -402,8 +402,8 @@ async function live({ parts, origin }) {
   if (type !== "tv" || !rest.length || !rest.at(-1).endsWith(".json")) return json({ error: "Not found" }, { status: 404 });
   const [id, extra = ""] = rest.join("/").slice(0, -5).split("/");
   const now = await liveOf({ memory, later: memory.later });
-  if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra)), { cache: cacheFor(300, HOUR, HOUR) });
-  if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id)), { cache: cacheFor(300, HOUR) });
+  if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra), origin), { cache: cacheFor(300, HOUR, HOUR) });
+  if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id), origin), { cache: cacheFor(300, HOUR) });
   if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`), { cache: cacheFor(0, 60) });
   return json({ error: "Not found" }, { status: 404 });
 }

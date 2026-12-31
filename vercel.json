@@ -8,6 +8,18 @@
   "functions": {
     "api/index.js": { "maxDuration": 60 }
   },
+  "images": {
+    "sizes": [320],
+    "qualities": [90],
+    "minimumCacheTTL": 2678400,
+    "remotePatterns": [
+      { "protocol": "https", "hostname": "^tvpnlogopus\\.samsungcloud\\.tv$", "pathname": "^/platform/image/.*$" },
+      { "protocol": "https", "hostname": "^images\\.pluto\\.tv$", "pathname": "^/channels/[^/]+/thumbnail\\.jpg$" },
+      { "protocol": "https", "hostname": "^canvas-lb\\.tubitv\\.com$", "pathname": "^/opts/.*$" },
+      { "protocol": "https", "hostname": "^images\\.sr\\.roku\\.com$", "pathname": "^/idType/.*$" },
+      { "protocol": "https", "hostname": "^raw\\.githubusercontent\\.com$", "pathname": "^/yowmamasita/usa-tv-next/main/public/.*$" }
+    ]
+  },
   "crons": [{ "path": "/live/refresh", "schedule": "0 12 * * *" }],
   "rewrites": [
     { "source": "/", "destination": "/configure.html" },
