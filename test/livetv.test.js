@@ -52,14 +52,14 @@ test("a day of the guide carries programmes, a plain list does not", () => {
 });
 
 test("a channel plays from every service that has it, cable from its own add-on", () => {
-  assert.deepEqual(liveStreams(live, "livetv:nflchannel", BASE, now).streams.map((s) => s.description), ["Samsung TV Plus", "Pluto TV"]);
-  assert.equal(liveStreams(live, "livetv:nflchannel", BASE, now).streams[1].url, `${BASE}/go/nflchannel/1.m3u8`);
+  assert.deepEqual(liveStreams(live, "livetv:nflchannel", BASE, { now }).streams.map((s) => s.description), ["Samsung TV Plus", "Pluto TV"]);
+  assert.equal(liveStreams(live, "livetv:nflchannel", BASE, { now }).streams[1].url, `${BASE}/go/nflchannel/1.m3u8`);
   assert.equal(liveAddress(live, "nflchannel", 1), "https://jmp2.uk/plu-1.m3u8");
   assert.equal(liveAddress(live, "nflchannel", 7), undefined);
   const start = (now - 18e5) / 1000;
-  assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, BASE, now).streams.length, 2);
-  assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, BASE, now).streams.length, 0);
-  assert.deepEqual(liveStreams(live, "ustv-1", BASE, now).streams, []);
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, BASE, { now }).streams.length, 2);
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, BASE, { now }).streams.length, 0);
+  assert.deepEqual(liveStreams(live, "ustv-1", BASE, { now }).streams, []);
   assert.deepEqual(liveManifest("https://x").idPrefixes, ["livetv:"]);
 });
 

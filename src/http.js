@@ -8,6 +8,7 @@ import { refine } from "./refine.js";
 import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
 import { factsOf } from "./facts.js";
+import { checkSome, isGone, playable, playsOf } from "./live-check.js";
 import { liveAddress, liveCatalog, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
@@ -392,6 +393,11 @@ async function live({ parts, origin }) {
     const { channels } = await liveOf({ memory, fresh: true });
     return json({ ok: true, channels: channels.length });
   }
+  if (parts.length === 2 && parts[1] === "check") {
+    if (await memory.get("live-checking")) return json({ ok: true, busy: true });
+    memory.set("live-checking", 1, 55);
+    return json({ ok: true, ...(await checkSome({ live: await liveOf({ memory, later: memory.later }), memory })) });
+  }
   const [, name, resource, type, ...rest] = parts;
   if (!LIVE_NAMES.includes(name)) return json({ error: "Not found" }, { status: 404 });
   if (resource === "manifest.json" && parts.length === 3) return json(liveManifest(origin), { cache: cacheFor(HOUR, HOUR) });
@@ -401,10 +407,11 @@ async function live({ parts, origin }) {
   }
   if (type !== "tv" || !rest.length || !rest.at(-1).endsWith(".json")) return json({ error: "Not found" }, { status: 404 });
   const [id, extra = ""] = rest.join("/").slice(0, -5).split("/");
-  const now = await liveOf({ memory, later: memory.later });
+  const plays = await playsOf(memory);
+  const now = playable(await liveOf({ memory, later: memory.later }), plays);
   if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra), origin), { cache: cacheFor(300, HOUR, HOUR) });
   if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id), origin), { cache: cacheFor(300, HOUR) });
-  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`), { cache: cacheFor(0, 60) });
+  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`, { gone: (url) => isGone(plays, url) }), { cache: cacheFor(0, 60) });
   return json({ error: "Not found" }, { status: 404 });
 }
 

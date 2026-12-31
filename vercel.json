@@ -20,7 +20,7 @@
       { "protocol": "https", "hostname": "^raw\\.githubusercontent\\.com$", "pathname": "^/yowmamasita/usa-tv-next/main/public/.*$" }
     ]
   },
-  "crons": [{ "path": "/live/refresh", "schedule": "0 12 * * *" }],
+  "crons": [{ "path": "/live/refresh", "schedule": "0 12 * * *" }, { "path": "/live/check", "schedule": "30 12 * * *" }],
   "rewrites": [
     { "source": "/", "destination": "/configure.html" },
     { "source": "/configure", "destination": "/configure.html" },

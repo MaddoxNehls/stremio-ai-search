@@ -302,11 +302,13 @@ const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], 
 /** Through here, as players tell a live channel by an address that ends in .m3u8. */
 export const liveAddress = (live, key, n) => channelIn(live, `${FREE}${key}`)?.urls?.[n];
 
-export function liveStreams(live, id, base, now = Date.now()) {
+export function liveStreams(live, id, base, { now = Date.now(), gone = () => false } = {}) {
   const c = channelIn(live, id);
   if (!c?.urls) return { streams: [] };
   // A programme's own id plays the channel while it is on.
   const start = Number(id.slice(c.id.length + 1)) * 1000;
   if (start && !c.programmes.some((p) => Math.abs(p.start - start) < 1000 && p.start <= now && p.stop > now)) return { streams: [] };
-  return { streams: c.urls.map((url, n) => ({ url: `${base}/go/${encodeURIComponent(c.id.slice(FREE.length))}/${n}.m3u8`, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" })) };
+  return {
+    streams: c.urls.flatMap((url, n) => (gone(url) ? [] : [{ url: `${base}/go/${encodeURIComponent(c.id.slice(FREE.length))}/${n}.m3u8`, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" }])),
+  };
 }
