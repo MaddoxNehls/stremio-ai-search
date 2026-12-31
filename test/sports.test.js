@@ -71,14 +71,16 @@ test("a colour that would not glow on black is swapped for the team's other one"
   assert.equal(glow("c0c0c0", undefined), "#5a6472");
 });
 
-test("trailers are sharp and whole first, extras come once each", () => {
-  const extra = (title, subtype, width, height, seconds) => ({ title, subtype, duration: seconds * 1000, thumb: "https://x/t.jpg", Media: [{ url: `https://x/${title}.mp4`, width, height, protocol: "mp4" }] });
+test("official videos in English, whole trailers first, extras once each", () => {
+  let n = 0;
+  const video = (name, type, x = {}) => ({ name, type, site: "YouTube", key: `abcdefghi${String(n++).padStart(2, "0")}`, size: 1080, official: true, iso_639_1: "en", published_at: `2026-01-${10 + n}`, ...x });
   const found = sortExtras([
-    extra("Film: Opening Look", "trailer", 1920, 1080, 306), extra("Film: Teaser", "trailer", 1920, 800, 60), extra("Film", "trailer", 1920, 874, 140), extra("Old", "trailer", 480, 360, 120),
-    extra("Score", "behindTheScenes", 1920, 1080, 199), extra("Score", "behindTheScenes", 1920, 1080, 199), extra("Short", "behindTheScenes", 1920, 1080, 8), extra("Talk", "interview", 1920, 1080, 90),
+    video("Teaser", "Trailer"), video("Official Trailer", "Trailer"), video("Final Trailer", "Trailer"), video("Small", "Trailer", { size: 480 }), video("Bande-annonce", "Trailer", { iso_639_1: "fr" }), video("Elsewhere", "Trailer", { site: "Vimeo" }),
+    video("The Kitchen", "Clip"), video("Score", "Featurette"), video("Score", "Featurette"), video("Get Tickets", "Featurette"), video("Fan cut", "Featurette", { official: false }), video("Deleted Scene: Boat", "Clip"), video("Cast Interview", "Featurette"),
   ]);
-  assert.deepEqual(found.trailers.map((t) => t.title), ["Film", "Film: Teaser", "Film: Opening Look"]);
-  assert.deepEqual(found.extras.map((e) => [e.title, e.kind]), [["Score", "making"], ["Talk", "interview"]]);
+  assert.deepEqual(found.trailers.map((t) => t.title), ["Final Trailer", "Official Trailer", "Teaser"]);
+  assert.match(found.trailers[0].url, /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/);
+  assert.deepEqual(found.extras.map((e) => [e.title, e.kind]), [["Score", "making"], ["Deleted Scene: Boat", "deleted"], ["Cast Interview", "interview"], ["The Kitchen", "scene"]]);
 });
 
 test("lists hold only titles with an IMDb number", async () => {
@@ -101,7 +103,7 @@ test("the reel holds only films still to come that have a trailer, the next one 
     discover: async (_type, { page }) => (page === "1" ? [1, 2, 3, 4].map((id) => ({ id, release_date: dates[id], ...art })) : []),
     details: async (_type, id) => ({ id, title: `Film ${id}`, imdb_id: `tt00000${id}`, release_date: dates[id], overview: "", ...art }),
   };
-  const trailerOf = async (id) => { if (id === "tt000003") throw new Error("down"); return { url: `https://x/${id}.mp4` }; };
+  const trailerOf = async (id) => { if (id === 3) throw new Error("down"); return { url: `https://x/${id}` }; };
   const films = await comingSoon({ tmdb, memory: none, now, trailerOf });
-  assert.deepEqual(films.map((f) => [f.id, f.trailer.url]), [["tt000002", "https://x/tt000002.mp4"], ["tt000001", "https://x/tt000001.mp4"]]);
+  assert.deepEqual(films.map((f) => [f.id, f.trailer.url]), [["tt000002", "https://x/2"], ["tt000001", "https://x/1"]]);
 });

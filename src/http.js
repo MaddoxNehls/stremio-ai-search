@@ -9,7 +9,7 @@ import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
 import { comingSoon, newAtHome, seriesOf, topTen } from "./charts.js";
 import { extrasOf } from "./extras.js";
-import { factsOf, imdbOf } from "./facts.js";
+import { factsOf } from "./facts.js";
 import { checkSome, isGone, playable, playsOf } from "./live-check.js";
 import { liveAddress, liveCatalog, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
@@ -134,13 +134,12 @@ const asks = {
     return await factsOf({ tmdb, memory, video: parseVideoId(params.get("type"), id) });
   },
 
-  /** Trailers and extras as video files. */
+  /** Trailers and extras. */
   async extras({ tmdb, memory, params }) {
     const video = titleFrom(params);
-    const imdb = video && (await imdbOf(tmdb, video));
-    if (!imdb) return { trailers: [], extras: [] };
     try {
-      return { ...(await extrasOf({ imdb, type: video.type, memory })), complete: true };
+      const tmdbId = video && (await tmdbIdOf(tmdb, video));
+      return { ...(tmdbId ? await extrasOf({ tmdb, tmdbId, type: video.type, memory }) : { trailers: [], extras: [] }), complete: true };
     } catch (error) {
       console.log(JSON.stringify({ event: "extras-failed", message: error.message }));
       return { trailers: [], extras: [] };
@@ -160,7 +159,7 @@ const asks = {
     if (which === "top") return await topTen({ tmdb, memory });
     if (which === "home") return { films: await newAtHome({ tmdb, memory }) };
     if (which === "soon") {
-      const trailerOf = async (imdb) => (await extrasOf({ imdb, type: "movie", memory })).trailers[0];
+      const trailerOf = async (tmdbId) => (await extrasOf({ tmdb, tmdbId, type: "movie", memory })).trailers[0];
       return { films: await comingSoon({ tmdb, memory, trailerOf }) };
     }
     return { films: [] };

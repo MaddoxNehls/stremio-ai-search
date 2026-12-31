@@ -70,17 +70,17 @@ export const newAtHome = ({ tmdb, memory, now = Date.now() }) => kept(memory, `a
  * What comes to theaters next, soonest first among the ones people wait for,
  * each with its trailer. `trailerOf` gives none for a film that has none yet.
  */
-export const comingSoon = ({ tmdb, memory, trailerOf, now = Date.now() }) => kept(memory, `soon2:${dayAt(now)}`, 12 * HOUR, async () => {
+export const comingSoon = ({ tmdb, memory, trailerOf, now = Date.now() }) => kept(memory, `soon3:${dayAt(now)}`, 12 * HOUR, async () => {
   const base = {
     region: "US", with_release_type: "3", sort_by: "popularity.desc", "release_date.gte": dayAt(now + DAY_MS), "release_date.lte": dayAt(now + 240 * DAY_MS),
     "primary_release_date.gte": dayAt(now - 60 * DAY_MS), with_original_language: "en",
   };
   const pages = await Promise.all(["1", "2"].map((page) => tmdb.discover("movie", { ...base, page }, 3_600_000)));
   const list = pages.flat().filter((item) => item.poster_path && item.backdrop_path && !item.adult).slice(0, 26);
-  const soon = await withNumbers(tmdb, list, (item, full) => ({ date: item.release_date || "", backdrop: `https://image.tmdb.org/t/p/w1280${item.backdrop_path}`, overview: full.overview || "" }));
+  const soon = await withNumbers(tmdb, list, (item, full) => ({ tmdbId: item.id, date: item.release_date || "", backdrop: `https://image.tmdb.org/t/p/w1280${item.backdrop_path}`, overview: full.overview || "" }));
   const ahead = soon.filter((item) => item.date > dayAt(now));
-  const trailers = await Promise.all(ahead.map((item) => trailerOf(item.id).catch(() => null)));
-  return ahead.flatMap((item, i) => (trailers[i] ? [{ ...item, trailer: trailers[i] }] : [])).sort((a, b) => a.date.localeCompare(b.date));
+  const trailers = await Promise.all(ahead.map((item) => trailerOf(item.tmdbId).catch(() => null)));
+  return ahead.flatMap(({ tmdbId, ...item }, i) => (trailers[i] ? [{ ...item, trailer: trailers[i] }] : [])).sort((a, b) => a.date.localeCompare(b.date));
 });
 
 /** "Part 2 of 3": the films of the series this one belongs to, in the order they came out. */
