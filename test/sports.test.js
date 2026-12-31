@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sortExtras } from "../src/extras.js";
 import { comingSoon, newAtHome, seriesOf, topTen } from "../src/charts.js";
+import { shelf, shelvesOf } from "../src/shelves.js";
 import { gamesOf, glow, LEAGUES, placeGames, readGames } from "../src/sports.js";
 
 const now = Date.UTC(2026, 11, 31, 4);
@@ -106,4 +107,29 @@ test("the reel holds only films still to come that have a trailer, the next one 
   const trailerOf = async (id) => { if (id === 3) throw new Error("down"); return { url: `https://x/${id}` }; };
   const films = await comingSoon({ tmdb, memory: none, now, trailerOf });
   assert.deepEqual(films.map((f) => [f.id, f.trailer.url]), [["tt000002", "https://x/2"], ["tt000001", "https://x/1"]]);
+});
+
+test("a day's rows of Discover: three that stay, three in turn, and none twice", () => {
+  const day = Date.parse("2026-12-31T20:00:00Z");
+  const today = shelvesOf("movie", day);
+  assert.equal(today.length, 6);
+  assert.equal(new Set(today.map((s) => s.id)).size, 6);
+  assert.deepEqual(today.slice(0, 3).map((s) => s.name), ["Hidden gems", "Under 90 minutes", "The best of 2026"]);
+  assert.equal(shelvesOf("movie", Date.parse("2027-02-01T20:00:00Z"))[2].name, "The best of 2026");
+  assert.notDeepEqual(shelvesOf("movie", day + 86_400_000).slice(3), today.slice(3));
+  assert.deepEqual(shelvesOf("nothing"), []);
+});
+
+test("one row's titles keep their order through a day and change on the next", async () => {
+  const edges = Array.from({ length: 40 }, (_, i) => ({ node: { content: { title: `Film ${i}`, originalReleaseYear: 2001, externalIds: { imdbId: i === 3 ? null : `tt00000${10 + i}` } } } }));
+  let asked;
+  const get = async (_url, { body }) => ((asked = JSON.parse(body)), { ok: true, json: async () => ({ data: { popularTitles: { edges } } }) });
+  const now = Date.parse("2026-12-31T20:00:00Z");
+  const ask = (at, id = "gems") => shelf({ kind: "movie", id, memory: none, now: at, get }).then((films) => films.map((f) => f.id));
+  const first = await ask(now);
+  assert.equal(first.length, 20);
+  assert.equal(asked.variables.filter.releaseYear.max, 2025);
+  assert.deepEqual(await ask(now + 3_600_000), first);
+  assert.notDeepEqual(await ask(now + 86_400_000), first);
+  assert.deepEqual(await ask(now, "constructor"), []);
 });

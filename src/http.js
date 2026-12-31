@@ -8,6 +8,7 @@ import { refine } from "./refine.js";
 import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
 import { comingSoon, newAtHome, seriesOf, topTen } from "./charts.js";
+import { shelf, shelvesOf } from "./shelves.js";
 import { extrasOf } from "./extras.js";
 import { factsOf } from "./facts.js";
 import { checkSome, isGone, playable, playsOf } from "./live-check.js";
@@ -153,7 +154,7 @@ const asks = {
     return { ...(tmdbId ? await seriesOf({ tmdb, tmdbId, memory }) : { name: "", films: [] }), complete: true };
   },
 
-  /** Rows of Discover: `top` for today's ten, `home` for what just came out, `soon` for theaters. */
+  /** Rows of Discover: `top` for today's ten, `home` for what just came out, `soon` for theaters, `shelves` for the day's other rows and `shelf` for one of them. */
   async lists({ tmdb, memory, params }) {
     const which = params.get("which");
     if (which === "top") return await topTen({ tmdb, memory });
@@ -162,6 +163,8 @@ const asks = {
       const trailerOf = async (tmdbId) => (await extrasOf({ tmdb, tmdbId, type: "movie", memory })).trailers[0];
       return { films: await comingSoon({ tmdb, memory, trailerOf }) };
     }
+    if (which === "shelves") return { shelves: shelvesOf(params.get("kind")) };
+    if (which === "shelf") return { films: await shelf({ kind: params.get("kind"), id: params.get("id"), memory }) };
     return { films: [] };
   },
 

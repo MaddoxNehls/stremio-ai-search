@@ -4,14 +4,14 @@ import { displayTitle, releaseDate } from "./tmdb.js";
  * Lists the TV app asks for: what the country watches today, what just came
  * out at home, what comes to theaters, and the films of one series in order.
  */
-const JUSTWATCH = "https://apis.justwatch.com/graphql";
-const WAIT_MS = 6000;
+export const JUSTWATCH = "https://apis.justwatch.com/graphql";
+export const WAIT_MS = 6000;
 const HOUR = 3600;
 const DAY_MS = 86_400_000;
 
 const dayAt = (at) => new Date(at).toISOString().slice(0, 10);
 
-const kept = async (memory, key, seconds, find) => {
+export const kept = async (memory, key, seconds, find) => {
   const known = await memory.get(key, 600);
   if (known) return known;
   const found = await find();
