@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { CABLE, LINEUP } from "./lineup.js";
+import { CABLE, LINEUP, OWN } from "./lineup.js";
 
 /**
  * Live TV as one add-on: the free services' channels that are worth it, merged
@@ -104,6 +104,12 @@ const cableOf = (group) => (CABLE[group] || "").split(";").map((entry) => entry.
 const tidy = (name) => name.replace(/\s+/g, " ").trim();
 const onNow = (programmes, now) => programmes.some((p) => p.start <= now && p.stop > now && !NOTHING.test(p.title));
 
+/** For a channel no guide covers: it is on, and that is all that is known. */
+const hourly = (title, now) => Array.from({ length: Math.ceil((BEFORE + AHEAD) / (6 * HOUR)) }, (_, i) => {
+  const start = Math.floor((now - BEFORE) / (6 * HOUR)) * 6 * HOUR + i * 6 * HOUR;
+  return { start, stop: start + 6 * HOUR, title, part: "", about: "", icon: "" };
+});
+
 /** Channels in order, each with its number, group, addresses and programmes. Nothing on now is nothing to show. */
 export function choose({ sources, cable = { channels: [], guide: new Map() }, now }) {
   const byKey = new Map();
@@ -137,6 +143,12 @@ export function choose({ sources, cable = { channels: [], guide: new Map() }, no
       if (!c?.streams?.some(sure) || !onNow(programmes, now)) continue;
       channels.push({ id: c.id, name: tidy(c.name), group, number: ++number, logo: c.logo || c.poster || "", programmes });
     }
+    for (const own of OWN.filter((o) => o.group === group)) {
+      const programmes = own.guide ? cable.guide.get(own.guide) || [] : hourly(own.plain, now);
+      if (!onNow(programmes, now)) continue;
+      const seen = cabled.get(keyOf(own.name));
+      channels.push({ id: `${FREE}${keyOf(own.name)}`, name: own.name, group, number: ++number, logo: seen?.logo || seen?.poster || "", urls: own.urls, programmes });
+    }
     picked(list).forEach((names) => free(names));
   });
   return channels;
@@ -158,7 +170,7 @@ export async function readSources(now, get = download) {
   const [cable, ...read] = await Promise.all([
     careful("cable", async () => {
       const [list, text] = await Promise.all([get(CABLE_LIST).then(JSON.parse), get(CABLE_GUIDE)]);
-      const ids = new Set(LINEUP.flatMap(([group]) => cableOf(group).map(([, id]) => id)));
+      const ids = new Set([...LINEUP.flatMap(([group]) => cableOf(group).map(([, id]) => id)), ...OWN.map((o) => o.guide)]);
       return { channels: list.metas, guide: readGuide(text, ids, from, to) };
     }),
     ...SOURCES.map(({ name, list, guide }) => careful(name, async () => {
@@ -206,7 +218,7 @@ export const liveManifest = (origin) => ({
 // Kept in parts, as one stored value may be 2 MB at most.
 const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
-const partKey = (i) => `live3:${i}`;
+const partKey = (i) => `live4:${i}`;
 
 let held;
 let building;

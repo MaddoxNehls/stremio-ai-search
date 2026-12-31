@@ -59,3 +59,12 @@ export const CABLE = {
   "Classic TV": "MeTV=MeTV.us2",
   "Music": "Fuse=Fuse.HD.us2; CMT=CMT.HD.us2; Revolt=Revolt.HD.us2",
 };
+
+/**
+ * Broadcast networks with an address of their own; they follow the cable
+ * channels of their group. One without a guide says so in `plain`.
+ */
+export const OWN = [
+  { group: "Sports", name: "ABC", guide: "ABC.National.Feed.us2", urls: ["http://23.237.104.27:8080/USA_ABC/index.m3u8"] },
+  { group: "Sports", name: "FOX", plain: "FOX New York", urls: ["http://23.237.104.27:8080/USA_FOX/index.m3u8"] },
+];

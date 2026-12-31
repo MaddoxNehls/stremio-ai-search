@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { sortExtras } from "../src/extras.js";
+import { newAtHome, seriesOf, topTen } from "../src/charts.js";
+import { gamesOf, glow, LEAGUES, placeGames, readGames } from "../src/sports.js";
+
+const now = Date.UTC(2026, 11, 31, 4);
+const none = { get: async () => undefined, set() {} };
+const team = (name, abbr, color) => ({ shortDisplayName: name, displayName: `City ${name}`, abbreviation: abbr, color, alternateColor: "ffffff" });
+const event = (id, away, home, { state = "pre", at = now + 36e5, name = "STATUS_IN_PROGRESS", period = 0, clock = "", scores = ["0", "0"], on = "ESPN", highlights } = {}) => ({
+  id, date: new Date(at).toISOString(), name: `${away} at ${home}`,
+  status: { period, displayClock: clock, type: { state, name, shortDetail: "x" } },
+  highlights,
+  competitions: [{
+    competitors: [{ homeAway: "home", score: scores[1], team: team(home, home.slice(0, 3).toUpperCase(), "101820") }, { homeAway: "away", score: scores[0], team: team(away, away.slice(0, 3).toUpperCase(), "c8102e") }],
+    geoBroadcasts: [{ market: { type: "National" }, media: { shortName: on } }, { market: { type: "Home" }, media: { shortName: "Local 5" } }],
+  }],
+});
+const league = (id) => LEAGUES.find((l) => l.id === id);
+
+test("a game on now says where it stands, never how it stands", () => {
+  const [game] = readGames(league("nfl"), { events: [event("1", "Commanders", "Jaguars", { state: "in", period: 3, clock: "6:12", scores: ["34", "31"] })] });
+  assert.equal(game.title, "Commanders at Jaguars");
+  assert.equal(game.standing, "3rd quarter, 6:12 left");
+  assert.equal(game.close, true);
+  assert.deepEqual(game.on, ["ESPN"]);
+  assert.deepEqual(game.score, { home: 31, away: 34 });
+  assert.doesNotMatch(JSON.stringify({ ...game, score: undefined, home: { ...game.home, color: "" }, away: { ...game.away, color: "" } }), /34|31/);
+});
+
+test("standings of other sports read as people say them", () => {
+  const says = (id, more) => readGames(league(id), { events: [event("1", "Aa", "Bb", { state: "in", ...more })] })[0].standing;
+  assert.equal(says("nba", { period: 5, clock: "2:03" }), "Overtime, 2:03 left");
+  assert.equal(says("nhl", { period: 2, clock: "0:00" }), "End of the 2nd period");
+  assert.equal(says("ncaam", { period: 1, clock: "0:00", name: "STATUS_HALFTIME" }), "Halftime");
+  assert.equal(says("epl", { period: 2, clock: "63'" }), "63 minutes played");
+  assert.equal(says("epl", { period: 2, clock: "90'+4'" }), "90+4 minutes played");
+});
+
+test("a game gets the channel that shows it, or none", () => {
+  const channels = [{ id: "livetv:fox", name: "FOX" }, { id: "ustv-1", name: "ESPN 2" }, { id: "ustv-2", name: "USA Network" }];
+  const at = now + 36e5;
+  const games = [...readGames(league("nfl"), { events: [event("1", "Aa", "Bb", { on: "FOX", at }), event("2", "Cc", "Dd", { on: "FOX", at }), event("3", "Ee", "Ff", { on: "Prime Video", at })] }), ...readGames(league("epl"), { events: [event("4", "Gg", "Hh", { on: "USA Net" })] })];
+  const placed = placeGames(games, channels);
+  assert.deepEqual(placed.map((g) => [g.channel?.name, !!g.maybe]), [["FOX", true], ["FOX", true], [undefined, false], ["USA Network", false]]);
+  assert.equal(placeGames(readGames(league("nba"), { events: [event("5", "Aa", "Bb", { on: "ESPN2" })] }), channels)[0].channel.name, "ESPN 2");
+});
+
+test("a finished game brings its clip without the headline, which tells the result", () => {
+  const highlights = [
+    { headline: "Star scores 40 in win", duration: 30, thumbnail: "https://x/1.jpg", links: { source: { href: "https://x/1.mp4" } } },
+    { headline: "Aa vs. Bb: Game Highlights", duration: 72, thumbnail: "https://x/2.jpg", links: { source: { href: "https://x/2.mp4", HD: { href: "https://x/2hd.mp4" } } } },
+  ];
+  const [game] = readGames(league("nba"), { events: [event("1", "Aa", "Bb", { state: "post", at: now - 5 * 36e5, scores: ["100", "99"], highlights })] });
+  assert.deepEqual(game.clip, { url: "https://x/2hd.mp4", image: "https://x/2.jpg", seconds: 72 });
+  assert.equal(game.close, false);
+  assert.doesNotMatch(JSON.stringify(game), /scores 40|Highlights/);
+});
+
+test("called-off games are left out, one league failing doesn't take the rest", async () => {
+  assert.equal(readGames(league("nba"), { events: [event("1", "Aa", "Bb", { state: "post", name: "STATUS_POSTPONED" })] }).length, 0);
+  const get = async (url) => (url.includes("nhl") ? new Response("", { status: 500 }) : new Response(JSON.stringify({ events: [event(url.includes("20261231") ? "2" : "1", "Aa", "Bb")] })));
+  const games = await gamesOf({ memory: none, now, get, leagues: [league("nba"), league("nhl")] });
+  assert.deepEqual(games.map((g) => g.id).sort(), ["nba:1", "nba:2"]);
+  await assert.rejects(gamesOf({ memory: none, now: now + 9e8, get: async () => new Response("", { status: 500 }), leagues: [league("nhl")] }));
+});
+
+test("a colour that would not glow on black is swapped for the team's other one", () => {
+  assert.equal(glow("000000", "fb4f14"), "#fb4f14");
+  assert.equal(glow("241773", "ffffff"), "#241773");
+  assert.equal(glow("c0c0c0", undefined), "#5a6472");
+});
+
+test("trailers are sharp and whole first, extras come once each", () => {
+  const extra = (title, subtype, width, height, seconds) => ({ title, subtype, duration: seconds * 1000, thumb: "https://x/t.jpg", Media: [{ url: `https://x/${title}.mp4`, width, height, protocol: "mp4" }] });
+  const found = sortExtras([
+    extra("Film: Opening Look", "trailer", 1920, 1080, 306), extra("Film: Teaser", "trailer", 1920, 800, 60), extra("Film", "trailer", 1920, 874, 140), extra("Old", "trailer", 480, 360, 120),
+    extra("Score", "behindTheScenes", 1920, 1080, 199), extra("Score", "behindTheScenes", 1920, 1080, 199), extra("Short", "behindTheScenes", 1920, 1080, 8), extra("Talk", "interview", 1920, 1080, 90),
+  ]);
+  assert.deepEqual(found.trailers.map((t) => t.title), ["Film", "Film: Teaser", "Film: Opening Look"]);
+  assert.deepEqual(found.extras.map((e) => [e.title, e.kind]), [["Score", "making"], ["Talk", "interview"]]);
+});
+
+test("lists hold only titles with an IMDb number", async () => {
+  const tmdb = {
+    details: async (_type, id) => ({ id, title: `Film ${id}`, imdb_id: id === 9 ? "" : `tt00000${id}`, release_date: "2026-01-02", poster_path: "/p.jpg", belongs_to_collection: { id: 5, name: "Film Collection" } }),
+    discover: async (_type, { page }) => (page === "1" ? [{ id: 8, poster_path: "/a" }, { id: 9, poster_path: "/a" }] : []),
+    collection: async () => [{ id: 3, release_date: "2025-01-01", poster_path: "/a" }, { id: 2, release_date: "2020-01-01", poster_path: "/a" }, { id: 4, release_date: "2031-01-01", poster_path: "/a" }],
+  };
+  assert.deepEqual((await newAtHome({ tmdb, memory: none, now })).map((f) => f.id), ["tt000008"]);
+  assert.deepEqual(await seriesOf({ tmdb, tmdbId: 3, memory: none, now }).then((s) => [s.name, s.films.map((f) => f.id)]), ["Film", ["tt000002", "tt000003"]]);
+  const get = async (_url, { body }) => (/SHOW/.test(body) ? new Response("", { status: 500 }) : new Response(JSON.stringify({ data: { streamingCharts: { edges: [{ node: { content: { title: "A", originalReleaseYear: 2026, externalIds: { imdbId: "tt1", tmdbId: "1" } } } }, { node: { content: { title: "B", externalIds: { tmdbId: "7" } } } }] } } })));
+  const top = await topTen({ tmdb, memory: none, now, get });
+  assert.deepEqual([top.movies.map((m) => m.id), top.series], [["tt1", "tt000007"], []]);
+});

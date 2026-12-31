@@ -41,7 +41,7 @@ export function scoresFrom(data) {
   });
 }
 
-async function imdbOf(tmdb, video) {
+export async function imdbOf(tmdb, video) {
   if (video.id.startsWith("tt")) return video.id;
   const ids = await tmdb.get(`/${video.type === "movie" ? "movie" : "tv"}/${video.id.slice(5)}/external_ids`);
   return ids.imdb_id || null;

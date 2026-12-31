@@ -75,7 +75,7 @@ const image = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}
 export const plainCharacter = (name) =>
   String(name || "").replace(/\((voice|uncredited|archive footage|credit only)\)/gi, "").split(" / ")[0].trim();
 
-async function tmdbIdOf(tmdb, video) {
+export async function tmdbIdOf(tmdb, video) {
   if (video.id.startsWith("tmdb:")) return Number(video.id.slice(5));
   const found = await tmdb.get(`/find/${video.id}`, { external_source: "imdb_id" });
   return (video.type === "movie" ? found.movie_results : found.tv_results)?.[0]?.id || null;

@@ -7,14 +7,17 @@ import { openMemory } from "./memory.js";
 import { refine } from "./refine.js";
 import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
-import { factsOf } from "./facts.js";
+import { comingSoon, newAtHome, seriesOf, topTen } from "./charts.js";
+import { extrasOf } from "./extras.js";
+import { factsOf, imdbOf } from "./facts.js";
 import { checkSome, isGone, playable, playsOf } from "./live-check.js";
 import { liveAddress, liveCatalog, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
+import { sportsPage } from "./sports.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
 import { TV_APP } from "./tv-app.js";
-import { creditsOf, describe, describePerson, householdOf, noteStarted, parseVideoId, releaseOf, whatIsPlaying } from "./watching.js";
+import { creditsOf, describe, describePerson, householdOf, noteStarted, parseVideoId, releaseOf, tmdbIdOf, whatIsPlaying } from "./watching.js";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -101,6 +104,12 @@ async function subtitles({ token, type, id }) {
 
 const clip = (value, max) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
+/** A film, or a show as a whole. */
+const titleFrom = (params) => parseVideoId(params.get("type"), params.get("type") === "series" ? `${params.get("id")}:1:1` : params.get("id"));
+
+/** The same for hours, so moving back to a title shows them at once. */
+const STEADY = new Set(["facts", "extras", "saga"]);
+
 const asks = {
   /** The last few things that were started, newest first, with the first one in full. */
   async now({ config, tmdb, memory }) {
@@ -123,6 +132,35 @@ const asks = {
   async facts({ tmdb, memory, params }) {
     const id = params.get("type") === "series" ? `${params.get("id")}:1:1` : params.get("id");
     return await factsOf({ tmdb, memory, video: parseVideoId(params.get("type"), id) });
+  },
+
+  /** Trailers and extras as video files. */
+  async extras({ tmdb, memory, params }) {
+    const video = titleFrom(params);
+    const imdb = video && (await imdbOf(tmdb, video));
+    if (!imdb) return { trailers: [], extras: [] };
+    try {
+      return { ...(await extrasOf({ imdb, type: video.type, memory })), complete: true };
+    } catch (error) {
+      console.log(JSON.stringify({ event: "extras-failed", message: error.message }));
+      return { trailers: [], extras: [] };
+    }
+  },
+
+  /** The series of films one belongs to, in order. */
+  async saga({ tmdb, memory, params }) {
+    const video = titleFrom(params);
+    const tmdbId = video?.type === "movie" && (await tmdbIdOf(tmdb, video));
+    return { ...(tmdbId ? await seriesOf({ tmdb, tmdbId, memory }) : { name: "", films: [] }), complete: true };
+  },
+
+  /** Rows of Discover: `top` for today's ten, `home` for what just came out, `soon` for theaters. */
+  async lists({ tmdb, memory, params }) {
+    const which = params.get("which");
+    if (which === "top") return await topTen({ tmdb, memory });
+    if (which === "home") return { films: await newAtHome({ tmdb, memory }) };
+    if (which === "soon") return { films: await comingSoon({ tmdb, memory }) };
+    return { films: [] };
   },
 
   async spent({ config }) {
@@ -285,8 +323,8 @@ async function ask(request, { token, name, url }) {
   if (!Object.hasOwn(asks, name)) return json({ error: "Not found" }, { status: 404 });
   try {
     const data = await asks[name]({ config, tmdb, memory, params: url.searchParams });
-    // The same for a day, so moving back to a title shows them at once.
-    return json(data, name === "facts" && data.complete ? { cache: cacheFor(HOUR, DAY) } : {});
+    if (name === "lists") return json(data, Object.values(data).every((list) => list.length) ? { cache: cacheFor(HOUR, HOUR, 6 * HOUR) } : {});
+    return json(data, STEADY.has(name) && data.complete ? { cache: cacheFor(HOUR, DAY) } : {});
   } catch (error) {
     if (error instanceof TmdbError) return json({ error: error.message }, { status: 502 });
     throw error;
@@ -422,6 +460,19 @@ async function live({ parts, origin }) {
   return json({ error: "Not found" }, { status: 404 });
 }
 
+/** Games with the channel that shows each: nothing private, the same for everyone. */
+async function sports() {
+  const memory = openMemory();
+  const channels = playable(await liveOf({ memory, later: memory.later }), await playsOf(memory));
+  try {
+    const page = await sportsPage({ live: channels, memory });
+    return json(page, { cache: page.live ? cacheFor(0, 25, 300) : cacheFor(0, 120, 600) });
+  } catch (error) {
+    console.log(JSON.stringify({ event: "sports-failed", message: error.message }));
+    return json({ error: "No answer from the sports feed." }, { status: 502 });
+  }
+}
+
 /** The whole add-on as one Request -> Response function. */
 export async function handle(request) {
   const url = new URL(request.url);
@@ -441,6 +492,7 @@ export async function handle(request) {
     }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Not found" }, { status: 404 });
     if (parts[0] === "live") return await live({ parts, origin });
+    if (parts.length === 1 && parts[0] === "sports") return await sports();
     if (parts.length === 1 && parts[0] === "health") {
       const memory = openMemory();
       const remembered = !!(await memory.get("health"));

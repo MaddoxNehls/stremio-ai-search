@@ -30,7 +30,9 @@ const cable = {
 const live = { at: now, channels: choose({ sources: [samsung, pluto], cable, now }) };
 
 test("only channels with something on and something to play are listed", () => {
-  assert.deepEqual(live.channels.map((c) => [c.number, c.name]), [[101, "ESPN"], [102, "NFL Channel"]]);
+  assert.deepEqual(live.channels.map((c) => [c.number, c.name]), [[101, "ESPN"], [102, "FOX"], [103, "NFL Channel"]]);
+  assert.equal(liveMeta(live, "livetv:fox").meta.videos[0].title, "FOX New York");
+  assert.match(liveAddress(live, "fox", 0), /USA_FOX/);
 });
 
 test("Samsung's logos are read from where they are, not through its shrinker", () => {
@@ -43,8 +45,8 @@ test("Samsung's logos are read from where they are, not through its shrinker", (
 
 test("a day of the guide carries programmes, a plain list does not", () => {
   const plain = liveCatalog(live, new URLSearchParams("genre=Sports"));
-  assert.equal(plain.metas.length, 2);
-  assert.equal(plain.metas[1].videos, undefined);
+  assert.equal(plain.metas.length, 3);
+  assert.equal(plain.metas[2].videos, undefined);
   const day = liveCatalog(live, new URLSearchParams({ ids: "livetv:nflchannel", date: "2026-12-31" })).metasDetailed;
   assert.deepEqual(day.map((c) => c.videos.map((v) => v.title)), [["Chiefs & Raiders", "Later"]]);
   assert.equal(liveMeta(live, "livetv:nflchannel").meta.videos.length, 2);
