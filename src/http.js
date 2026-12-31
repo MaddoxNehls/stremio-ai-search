@@ -394,9 +394,16 @@ async function live({ parts, origin }) {
     return json({ ok: true, channels: channels.length });
   }
   if (parts.length === 2 && parts[1] === "check") {
-    if (await memory.get("live-checking")) return json({ ok: true, busy: true });
-    memory.set("live-checking", 1, 55);
-    return json({ ok: true, ...(await checkSome({ live: await liveOf({ memory, later: memory.later }), memory })) });
+    // It takes minutes, so it goes on after the answer, which tells how the last one went.
+    const busy = await memory.get("live-checking");
+    if (!busy) {
+      memory.set("live-checking", 1, 285);
+      memory.later(liveOf({ memory }).then((live) => checkSome({ live, memory })).then((said) => {
+        memory.set("live-check-last", said, 7 * 86_400);
+        console.log(JSON.stringify({ event: "live-check", ...said }));
+      }));
+    }
+    return json({ ok: true, started: !busy, last: (await memory.get("live-check-last")) || null });
   }
   const [, name, resource, type, ...rest] = parts;
   if (!LIVE_NAMES.includes(name)) return json({ error: "Not found" }, { status: 404 });
