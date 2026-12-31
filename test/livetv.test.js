@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choose, liveAddress, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, readGuide, readList } from "../src/livetv.js";
+import { choose, liveAddress, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
 
 const BASE = "https://x/live/all";
 const now = Date.UTC(2026, 11, 31, 1, 30);
@@ -67,4 +67,17 @@ test("a game goes by who plays, and long text ends after a whole word", () => {
   const [game] = liveMeta(games, "livetv:nflchannel").meta.videos;
   assert.equal(game.title, "Lakers at Kings");
   assert.match(game.overview, /^NBA Basketball\. Round ball .*\s(Round|ball|and|long|passes)…$/);
+});
+
+test("who plays is read from the description when the guide only names the league", () => {
+  const told = {
+    "The No. 6 Duke Blue Devils play against the Georgia Tech Yellow Jackets at McCamish Pavilion in Atlanta.": "Duke Blue Devils vs. Georgia Tech Yellow Jackets",
+    "The East Carolina Pirates (5-8) visit the Memphis Tigers (8-5) in an American Conference game.": "East Carolina Pirates at Memphis Tigers",
+    "The Raptors host the Wizards in NBA regular-season play at Scotiabank Arena.": "Wizards at Raptors",
+    "The St. John's Red Storm play against the Providence Friars at Amica Mutual Pavilion.": "St. John's Red Storm vs. Providence Friars",
+    "The Texas A&M Aggies face No. 3 Ohio State, winners of six.": "Texas A&M Aggies vs. Ohio State",
+    "The latest news, highlights and inside information.": "",
+    "Our analysts face the week.": "",
+  };
+  for (const [about, game] of Object.entries(told)) assert.equal(playing(about), game, about);
 });

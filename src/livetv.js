@@ -248,10 +248,28 @@ const preview = (c) => ({
   id: c.id, type: "tv", name: c.name, logo: c.logo || undefined, poster: c.logo || undefined, posterShape: "square",
   channelNumber: c.number, genres: [c.group],
 });
-/** A game goes by who plays, not by its league: "Lakers at Kings", then "NBA Basketball". */
-const named = ({ title, part }) => /\S\s(at|vs?\.?|@)\s\S/i.test(part) && part.length <= 70 ? { title: part, part: title } : { title, part };
+const TEAM = String.raw`(?:the )?(?:No\. ?\d+ )?([A-Z0-9][\w.'’&-]*(?: (?:of|[A-Z0-9][\w.'’&-]*))*)(?: \([^)]*\))?`;
+const GAME = new RegExp(`^${TEAM},? (visit|travel to face|host|welcome|play(?: against)?|face|take on|meet|battle)s? ${TEAM}(?= [a-z(]|[.,;]|$)`.replace("^(?:the )?", "^(?:The )?"));
+const LEAGUE = /basketball|football|hockey|baseball|softball|soccer|volleyball|lacrosse|\b(nba|wnba|nfl|nhl|mlb|mls|ncaa)\b/i;
 
-const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.start < to).map((p) => (c.group === "Sports" ? { ...p, ...named(p) } : p)).map((p) => ({
+/** Who plays, from how a guide tells it: "The Houston Rockets (18-13) visit the Golden State Warriors". */
+export function playing(about) {
+  const [, first, does, second] = GAME.exec(about) || [];
+  if (!first || first === second) return "";
+  if (/^(host|welcome)/.test(does)) return `${second} at ${first}`;
+  return `${first} ${/^(visit|travel)/.test(does) ? "at" : "vs."} ${second}`;
+}
+
+/** A game goes by who plays, not by its league: "Lakers at Kings", then "NBA Basketball". */
+const VERSUS = /\S\s(at|vs?\.?|@)\s\S/i;
+function named(p) {
+  if (VERSUS.test(p.title)) return p;
+  if (p.part.length <= 70 && VERSUS.test(p.part)) return { ...p, title: p.part, part: p.title };
+  const game = LEAGUE.test(p.title) ? playing(p.about) : "";
+  return game ? { ...p, title: game, part: [p.title, p.part].filter(Boolean).join(". ") } : p;
+}
+
+const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.start < to).map((p) => (c.group === "Sports" ? named(p) : p)).map((p) => ({
   id: `${c.id}:${Math.floor(p.start / 1000)}`, title: p.title, startTime: new Date(p.start).toISOString(), endTime: new Date(p.stop).toISOString(),
   overview: [p.part && p.part !== p.title ? p.part : "", p.about].filter(Boolean).join(". ").replace(/([.!?])\.\s/g, "$1 ") || undefined, thumbnail: p.icon || undefined, genres: [c.group],
 }));
