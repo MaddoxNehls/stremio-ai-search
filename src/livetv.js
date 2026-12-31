@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { CABLE, LINEUP, TOWNS } from "./lineup.js";
+import { CABLE, LINEUP } from "./lineup.js";
 
 /**
  * Live TV as one add-on: the free services' channels that are worth it, merged
@@ -22,8 +22,6 @@ const BEFORE = 3 * HOUR;
 const AHEAD = 60 * HOUR;
 const MAX_TEXT = 240;
 const PER_GROUP = 100;
-/** Numbers kept for a town's own news, so the rest keep theirs in every town. */
-const LOCALS = 9;
 
 export const keyOf = (name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9+]/g, "");
 
@@ -34,6 +32,9 @@ const plain = (text) => text.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&(?:lt|g
   return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
 }).trim();
 
+/** Samsung's picture shrinker is blocked on many home networks; the picture behind it isn't. */
+const SHRUNK = /^https:\/\/tvpdotcomdynamiclogopus\.samsungcloud\.tv\/resize\?url=(https:.+?)(?:&h=\d+)?$/;
+
 /** The entries of a playlist, with only what is needed here. */
 export function readList(text) {
   const out = [];
@@ -43,7 +44,7 @@ export function readList(text) {
     if (line.startsWith("#EXTINF:")) {
       const at = (name) => new RegExp(`(?<![\\w-])${name}="([^"]*)"`).exec(line)?.[1] ?? "";
       const name = line.slice(line.lastIndexOf('"') + 1).replace(/^[^,]*,/, "").trim();
-      info = { id: at("tvg-id"), logo: at("tvg-logo"), name };
+      info = { id: at("tvg-id"), logo: at("tvg-logo").replace(SHRUNK, "$1"), name };
     } else if (info && /^https?:\/\//.test(line)) {
       if (info.name) out.push({ ...info, url: line });
       info = null;
@@ -112,7 +113,7 @@ export function choose({ sources, cable = { channels: [], guide: new Map() }, no
   const taken = new Set();
   LINEUP.forEach(([group, list], g) => {
     let number = PER_GROUP * (g + 1);
-    const free = (names, town) => {
+    const free = (names) => {
       const found = names.flatMap((name) => byKey.get(keyOf(name)) || []).filter((e) => !taken.has(e.url));
       const on = found.filter((e) => onNow(e.programmes, now));
       if (!on.length) return;
@@ -122,16 +123,8 @@ export function choose({ sources, cable = { channels: [], guide: new Map() }, no
         logo: found.find((e) => /^https:/.test(e.logo))?.logo || "",
         urls: [...on, ...found.filter((e) => !on.includes(e))].map((e) => e.url).slice(0, 5),
         programmes: on[0].programmes,
-        ...(town && { town }),
       });
     };
-    if (group === "News") {
-      for (const [town, names] of Object.entries(TOWNS)) {
-        number = PER_GROUP * (g + 1);
-        picked(names).forEach((n) => free(n, town));
-      }
-      number = PER_GROUP * (g + 1) + LOCALS;
-    }
     for (const [name, guideId] of cableOf(group)) {
       const c = cabled.get(keyOf(name));
       const programmes = cable.guide.get(guideId) || [];
@@ -145,7 +138,7 @@ export function choose({ sources, cable = { channels: [], guide: new Map() }, no
 
 /** Each service's list and guide; one that doesn't answer is left out. */
 export async function readSources(now, get = download) {
-  const wanted = new Set([...LINEUP.map(([, list]) => list), ...Object.values(TOWNS)].flatMap((list) => picked(list).flat().map(keyOf)));
+  const wanted = new Set(LINEUP.flatMap(([, list]) => picked(list).flat().map(keyOf)));
   const from = now - BEFORE;
   const to = now + AHEAD;
   const careful = async (name, read) => {
@@ -188,9 +181,7 @@ const PAGE = 100;
 const FRESH = 4 * HOUR;
 const KEEP_SECONDS = 3 * 86_400;
 
-export const isTown = (town) => town === "all" || Object.hasOwn(TOWNS, town);
-
-export const liveManifest = (origin, town) => ({
+export const liveManifest = (origin) => ({
   id: "community.livetv.picked",
   version: "1.0.0",
   name: "Live TV",
@@ -209,7 +200,7 @@ export const liveManifest = (origin, town) => ({
 // Kept in parts, as one stored value may be 2 MB at most.
 const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
-const partKey = (i) => `live1:${i}`;
+const partKey = (i) => `live2:${i}`;
 
 let held;
 let building;
@@ -240,9 +231,6 @@ export async function liveOf({ memory, later = () => {}, fresh = false }) {
   if (Date.now() - held.at > FRESH) later(build(memory).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
   return held;
 }
-
-/** The list for a town: other towns' news left out. */
-export const liveIn = (live, town) => ({ ...live, channels: live.channels.filter((c) => !c.town || c.town === town) });
 
 const preview = (c) => ({
   id: c.id, type: "tv", name: c.name, logo: c.logo || undefined, poster: c.logo || undefined, posterShape: "square",

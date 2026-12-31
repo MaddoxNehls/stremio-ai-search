@@ -1,6 +1,6 @@
 /**
  * The channels worth having, picked by hand from the free services: English,
- * watchable, and each once. `Name|other name` where services call it something else.
+ * watchable, no news, and each once. `Name|other name` where services call it something else.
  */
 export const LINEUP = [
   ["Sports", `
@@ -9,8 +9,6 @@ export const LINEUP = [
     WWE Superstar Central; CW Presents WWE NXT; Watch AEW; TNA Wrestling|TNA Wrestling Channel; HBO Boxing; Top Rank Classics; DAZN Ringside; PFL|PFL MMA; Bellator MMA; One Championship TV;
     MotoGP Channel; NHRA TV; FloRacing 24/7; MotoAmerica TV; Big 12 Studios; ACC Digital Network|ACCDN; Pac-12 Channel; fubo Sports Network; beIN SPORTS XTRA; Yahoo! Sports Network; Stadium;
     DraftKings Network|DraftKings; The Jim Rome Show; GolfPass; DP World Tour; TennisChannel 2|T2; PickleballTV; RugbyPass TV; Team USA TV; Red Bull TV; SURFER TV; World Poker Tour; Billiard TV; Monster Jam`],
-  ["News", `
-    NBC News NOW; ABC News Live; CBS News 24/7; CNN HEADLINES; LiveNOW from FOX; BBC News; Sky News; Scripps News; Bloomberg TV+; Yahoo Finance; TODAY All Day; FOX Weather; AccuWeather NOW`],
   ["Movies", `
     Paramount Movie Channel; Miramax Movie Channel; MovieSphere|MovieSphere by Lionsgate; Universal Movies; Pluto TV Recent Releases; Pluto TV Spotlight; Pluto TV Trending Now; Pluto TV Action; Universal Action; 50 Cent Action; Pluto TV Comedy; BET Comedy Movies;
     Pluto TV Thrillers; Pluto TV Crime Movies; Pluto TV Drama; Pluto TV Romance; Pluto TV Horror; Pluto TV Terror; Scares by Shudder; Universal Monsters; Pluto TV Fantastic; Pluto TV Cult Films; Pluto TV Icons;
@@ -49,7 +47,6 @@ export const LINEUP = [
  */
 export const CABLE = {
   "Sports": "ESPN=ESPN.HD.us2; ESPN 2=ESPN2.HD.us2; FS1=FS1.HD.us2; NBA TV=NBA.TV.HD.us2; Big Ten Network=Big.Ten.Network.HD.us2; SEC Network=SEC.Network.HD.us2; YES Network=Yes.Network.us2; Golf Channel=Golf.Channel.HD.us2; NFL Network=NFL.Network.HD.us2; NFL RedZone=NFL.RedZone.HD.us2; MLB Network=MLB.Network.HD.us2; NHL Network=NHL.Network.HD.us2; FS2=FS2.HD.us2; ESPNews=ESPNEWS.HD.us2; Outdoor Channel=Outdoor.Channel.HD.us2",
-  "News": "HLN=HLN.HD.us2; The Weather Channel=The.Weather.Channel.HD.us2; Fox News=Fox.News.Channel.HD.us2; MSNBC=MSNBC.HD.us2; CNBC=CNBC.HD.us2",
   "Movies": "HBO=HBO.East.us2; HBO 2=HBO2.HD.us2; Cinemax=Cinemax.HD.us2; Starz=Starz.HD.us2; Starz Comedy=Starz.Comedy.HD.us2; TCM=Turner.Classic.Movies.HD.us2; IFC=IFC.HD.us2",
   "Comedy": "TBS=TBS.HD.us2; Comedy Central=Comedy.Central.HD.us2; TruTV=truTV.HD.us2",
   "Drama": "TNT=TNT.HD.us2; USA Network=USA.Network.HD.us2; FX=FX.HD.us2; Paramount Network=Paramount.Network.HD.us2; Hallmark Channel=Hallmark.Channel.HD.us2; Hallmark Mystery=Hallmark.Mystery.HD.us2; Freeform=Freeform.HD.us2",
@@ -61,19 +58,4 @@ export const CABLE = {
   "Kids and Cartoons": "Disney Channel=Disney.Channel.HD.us2; Cartoon Network=Cartoon.Network.HD.us2; Boomerang=Boomerang.us2; Nicktoons=Nicktoons.us2; Nick Jr=Nick.Jr.HD.us2; Disney XD=Disney.XD.HD.us2; MeTV Toons=MeTV.Toons.us2",
   "Classic TV": "MeTV=MeTV.us2",
   "Music": "Fuse=Fuse.HD.us2; CMT=CMT.HD.us2; Revolt=Revolt.HD.us2",
-};
-
-/** A town's own news, which goes first among the news. Other towns' news is left out. */
-export const TOWNS = {
-  boston: "NBC Boston News; CBS News Boston; Boston 25",
-  chicago: "ABC7 Chicago; NBC Chicago News; CBS News Chicago; FOX LOCAL Chicago",
-  dallas: "WFAA; NBC Dallas Fort Worth News; CBS News Texas; FOX LOCAL Dallas-Fort Worth",
-  denver: "9NEWS; KMGH Denver 7+ News; CBS News Colorado",
-  losangeles: "ABC7 Los Angeles; NBC Los Angeles News; CBS News Los Angeles; FOX LOCAL Los Angeles",
-  newyork: "ABC7 New York; NBC New York News; CBS News New York; News 12 New York; FOX LOCAL New York",
-  philadelphia: "6abc Philadelphia; NBC Philadelphia News; CBS News Philadelphia; FOX LOCAL Philadelphia",
-  phoenix: "12NEWS; ABC15 Arizona; Arizona's Family; FOX LOCAL Phoenix",
-  portland: "KGW|KGW Portland 8; KATU2 News Portland; KPTV FOX 12 Oregon News",
-  sanfrancisco: "ABC7 Bay Area; NBC Bay Area News; CBS News Bay Area; FOX LOCAL San Francisco",
-  seattle: "KING 5|KING Seattle 5; KOMO News Seattle; KIRO Seattle; FOX LOCAL Seattle",
 };

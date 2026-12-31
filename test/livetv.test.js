@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choose, liveAddress, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
+import { choose, liveAddress, liveCatalog, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
 
 const BASE = "https://x/live/all";
 const now = Date.UTC(2026, 11, 31, 1, 30);
@@ -30,12 +30,13 @@ const cable = {
 const live = { at: now, channels: choose({ sources: [samsung, pluto], cable, now }) };
 
 test("only channels with something on and something to play are listed", () => {
-  assert.deepEqual(live.channels.map((c) => [c.number, c.name]), [[101, "ESPN"], [102, "NFL Channel"], [201, "KGW"], [201, "KOMO News Seattle"]]);
+  assert.deepEqual(live.channels.map((c) => [c.number, c.name]), [[101, "ESPN"], [102, "NFL Channel"]]);
 });
 
-test("a town sees its own news only", () => {
-  assert.deepEqual(liveIn(live, "portland").channels.map((c) => c.name), ["ESPN", "NFL Channel", "KGW"]);
-  assert.deepEqual(liveIn(live, "all").channels.map((c) => c.name), ["ESPN", "NFL Channel"]);
+test("Samsung's logos are read from where they are, not through its shrinker", () => {
+  const inner = "https://tvpnlogopus.samsungcloud.tv/platform/image/a/SQUARE.png";
+  assert.equal(readList(entry("a", "A", "https://x/a", `https://tvpdotcomdynamiclogopus.samsungcloud.tv/resize?url=${inner}&h=250`))[0].logo, inner);
+  assert.equal(readList(entry("a", "A", "https://x/a", "https://x/a.png"))[0].logo, "https://x/a.png");
 });
 
 test("a day of the guide carries programmes, a plain list does not", () => {
@@ -57,7 +58,7 @@ test("a channel plays from every service that has it, cable from its own add-on"
   assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, BASE, now).streams.length, 2);
   assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, BASE, now).streams.length, 0);
   assert.deepEqual(liveStreams(live, "ustv-1", BASE, now).streams, []);
-  assert.deepEqual(liveManifest("https://x", "all").idPrefixes, ["livetv:"]);
+  assert.deepEqual(liveManifest("https://x").idPrefixes, ["livetv:"]);
 });
 
 test("a game goes by who plays, and long text ends after a whole word", () => {
