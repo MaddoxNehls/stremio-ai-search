@@ -9,7 +9,7 @@ export function openMemory() {
   // The same per-request handle that @vercel/functions' getCache() uses.
   const context = globalThis[Symbol.for("@vercel/request-context")]?.get?.() || {};
   const store = context.cache;
-  if (!store) return { available: false, get: async () => undefined, set() {} };
+  if (!store) return { available: false, get: async () => undefined, set() {}, later() {} };
   return {
     available: true,
     async get(key, waitMs = READ_MS) {
@@ -30,5 +30,7 @@ export function openMemory() {
         .catch(() => {});
       context.waitUntil?.(saved);
     },
+    /** Lets work go on after the response. */
+    later: (work) => context.waitUntil?.(work),
   };
 }

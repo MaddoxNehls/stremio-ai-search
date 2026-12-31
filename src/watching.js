@@ -137,7 +137,7 @@ export function extraScenesOf(keywords) {
 
 const isTrueStory = (keywords) => (keywords?.keywords || keywords?.results || []).some((k) => k.id === 9672); // "based on true story"
 
-/** The same for the TV's quiet notices, which need nothing else. A show's id has no episode here. */
+/** The same for the TV's quiet notices, which need nothing else. */
 export async function creditsOf(tmdb, video) {
   const id = video && (await tmdbIdOf(tmdb, video));
   if (!id) return { scenes: null, trueStory: false };

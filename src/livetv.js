@@ -1,0 +1,323 @@
+import { gunzipSync, gzipSync } from "node:zlib";
+import { CABLE, LINEUP, TOWNS } from "./lineup.js";
+
+/**
+ * Live TV as one add-on: the free services' channels that are worth it, merged
+ * so one that two of them carry has a spare, and the cable channels of the
+ * USA TV Next add-on that play, each with what is on.
+ */
+const LISTS = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists";
+const GUIDES = "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master";
+export const SOURCES = [
+  { name: "samsung", list: `${LISTS}/samsungtvplus_us.m3u`, guide: `${GUIDES}/SamsungTVPlus/us.xml.gz` },
+  { name: "pluto", list: `${LISTS}/plutotv_us.m3u`, guide: `${GUIDES}/PlutoTV/us.xml.gz` },
+  { name: "roku", list: `${LISTS}/roku_all.m3u`, guide: `${GUIDES}/Roku/all.xml.gz` },
+  { name: "tubi", list: `${LISTS}/tubi_all.m3u`, guide: `${LISTS}/tubi_epg.xml` },
+];
+const CABLE_LIST = "https://raw.githubusercontent.com/yowmamasita/usa-tv-next/main/catalog/tv/all.json";
+const CABLE_GUIDE = "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz";
+const FETCH_MS = 20_000;
+const HOUR = 3_600_000;
+const BEFORE = 3 * HOUR;
+const AHEAD = 60 * HOUR;
+const MAX_TEXT = 240;
+const PER_GROUP = 100;
+/** Numbers kept for a town's own news, so the rest keep theirs in every town. */
+const LOCALS = 9;
+
+export const keyOf = (name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9+]/g, "");
+
+const plain = (text) => text.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&(?:lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);/gi, (e) => {
+  const known = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'" }[e.toLowerCase()];
+  if (known) return known;
+  const code = /^&#x/i.test(e) ? parseInt(e.slice(3), 16) : parseInt(e.slice(2), 10);
+  return code > 31 && code <= 0x10ffff ? String.fromCodePoint(code) : " ";
+}).trim();
+
+/** The entries of a playlist, with only what is needed here. */
+export function readList(text) {
+  const out = [];
+  let info = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("#EXTINF:")) {
+      const at = (name) => new RegExp(`(?<![\\w-])${name}="([^"]*)"`).exec(line)?.[1] ?? "";
+      const name = line.slice(line.lastIndexOf('"') + 1).replace(/^[^,]*,/, "").trim();
+      info = { id: at("tvg-id"), logo: at("tvg-logo"), name };
+    } else if (info && /^https?:\/\//.test(line)) {
+      if (info.name) out.push({ ...info, url: line });
+      info = null;
+    }
+  }
+  return out;
+}
+
+const timeOf = (stamp) => {
+  const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?\s*([+-])?(\d\d)?(\d\d)?/.exec(stamp);
+  if (!m) return NaN;
+  const shift = m[7] ? (m[7] === "-" ? -1 : 1) * (Number(m[8]) * 60 + Number(m[9])) * 60_000 : 0;
+  return Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6] || 0) - shift;
+};
+
+/** Programmes of the wanted channels between two times, by channel. */
+export function readGuide(text, wanted, from, to) {
+  const out = new Map();
+  for (const m of text.matchAll(/<programme\s([^>]*)>([\s\S]*?)<\/programme>/g)) {
+    const channel = plain(/channel="([^"]*)"/.exec(m[1])?.[1] ?? "");
+    if (!wanted.has(channel)) continue;
+    const start = timeOf(/start="([^"]*)"/.exec(m[1])?.[1] ?? "");
+    const stop = timeOf(/stop="([^"]*)"/.exec(m[1])?.[1] ?? "");
+    if (!(stop > from && start < to && stop > start)) continue;
+    const part = (tag) => plain(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(m[2])?.[1] ?? "");
+    const title = part("title");
+    if (!title) continue;
+    if (!out.has(channel)) out.set(channel, []);
+    out.get(channel).push({ start, stop, title, part: part("sub-title"), about: part("desc").slice(0, MAX_TEXT), icon: plain(/<icon[^>]*src="(https:[^"]{1,300})"/.exec(m[2])?.[1] ?? "") });
+  }
+  for (const list of out.values()) list.sort((a, b) => a.start - b.start);
+  return out;
+}
+
+async function download(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_MS) });
+  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).hostname}`);
+  const body = Buffer.from(await res.arrayBuffer());
+  return (body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body, { maxOutputLength: 200_000_000 }) : body).toString("utf8");
+}
+
+const NOTHING = /^(no (information|data|programme?s?)( available)?|to be announced|tba|off air|unavailable)$/i;
+const picked = (text) => text.split(";").map((entry) => entry.split("|").map((name) => name.trim()).filter(Boolean)).filter((names) => names.length);
+
+/** Streams the cable list marks this way may be another region's, in another language. */
+const sure = (stream) => !/unverified/i.test(stream?.description || "");
+const cableOf = (group) => (CABLE[group] || "").split(";").map((entry) => entry.split("=").map((part) => part.trim())).filter(([name, id]) => name && id);
+const tidy = (name) => name.replace(/\s+/g, " ").trim();
+const onNow = (programmes, now) => programmes.some((p) => p.start <= now && p.stop > now && !NOTHING.test(p.title));
+
+/** Channels in order, each with its number, group, addresses and programmes. Nothing on now is nothing to show. */
+export function choose({ sources, cable = { channels: [], guide: new Map() }, now }) {
+  const byKey = new Map();
+  for (const { entries, guide } of sources) {
+    for (const e of entries) {
+      const key = keyOf(e.name);
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push({ ...e, programmes: guide.get(e.id) || [] });
+    }
+  }
+  const cabled = new Map(cable.channels.map((c) => [keyOf(c.name), c]));
+  const channels = [];
+  const taken = new Set();
+  LINEUP.forEach(([group, list], g) => {
+    let number = PER_GROUP * (g + 1);
+    const free = (names, town) => {
+      const found = names.flatMap((name) => byKey.get(keyOf(name)) || []).filter((e) => !taken.has(e.url));
+      const on = found.filter((e) => onNow(e.programmes, now));
+      if (!on.length) return;
+      found.forEach((e) => taken.add(e.url));
+      channels.push({
+        id: `${FREE}${keyOf(names[0])}`, name: names[0], group, number: ++number,
+        logo: found.find((e) => /^https:/.test(e.logo))?.logo || "",
+        urls: [...on, ...found.filter((e) => !on.includes(e))].map((e) => e.url).slice(0, 5),
+        programmes: on[0].programmes,
+        ...(town && { town }),
+      });
+    };
+    if (group === "News") {
+      for (const [town, names] of Object.entries(TOWNS)) {
+        number = PER_GROUP * (g + 1);
+        picked(names).forEach((n) => free(n, town));
+      }
+      number = PER_GROUP * (g + 1) + LOCALS;
+    }
+    for (const [name, guideId] of cableOf(group)) {
+      const c = cabled.get(keyOf(name));
+      const programmes = cable.guide.get(guideId) || [];
+      if (!c?.streams?.some(sure) || !onNow(programmes, now)) continue;
+      channels.push({ id: c.id, name: tidy(c.name), group, number: ++number, logo: c.logo || c.poster || "", programmes });
+    }
+    picked(list).forEach((names) => free(names));
+  });
+  return channels;
+}
+
+/** Each service's list and guide; one that doesn't answer is left out. */
+export async function readSources(now, get = download) {
+  const wanted = new Set([...LINEUP.map(([, list]) => list), ...Object.values(TOWNS)].flatMap((list) => picked(list).flat().map(keyOf)));
+  const from = now - BEFORE;
+  const to = now + AHEAD;
+  const careful = async (name, read) => {
+    try {
+      return await read();
+    } catch (error) {
+      console.log(JSON.stringify({ event: "livetv-source", name, message: error.message }));
+      return null;
+    }
+  };
+  const [cable, ...read] = await Promise.all([
+    careful("cable", async () => {
+      const [list, text] = await Promise.all([get(CABLE_LIST).then(JSON.parse), get(CABLE_GUIDE)]);
+      const ids = new Set(LINEUP.flatMap(([group]) => cableOf(group).map(([, id]) => id)));
+      return { channels: list.metas, guide: readGuide(text, ids, from, to) };
+    }),
+    ...SOURCES.map(({ name, list, guide }) => careful(name, async () => {
+      const [entries, text] = await Promise.all([get(list).then(readList), get(guide)]);
+      const kept = entries.filter((e) => wanted.has(keyOf(e.name)));
+      return { name, entries: kept, guide: readGuide(text, new Set(kept.map((e) => e.id)), from, to) };
+    })),
+  ]);
+  return { cable: cable || undefined, sources: read.filter(Boolean) };
+}
+
+const GONE = new Set([404, 410]);
+const PROBE_MS = 6000;
+const PROBES = 60;
+
+/** Addresses their service says are gone. One that turns this server away may well answer a TV. */
+export async function goneOf(urls, ask = (url) => fetch(url, { signal: AbortSignal.timeout(PROBE_MS), headers: { "User-Agent": "Mozilla/5.0" } })) {
+  const statuses = new Map();
+  const queue = [...urls];
+  await Promise.all(Array.from({ length: PROBES }, async () => {
+    for (let url; (url = queue.pop()); ) {
+      const status = await ask(url).then(async (res) => (await res.body?.cancel(), res.status), () => 0);
+      statuses.set(url, status);
+    }
+  }));
+  const kinds = {};
+  const kindOf = (url) => /^https:\/\/([^/]+\/(?:[a-z]+-)?)/.exec(url)?.[1] || "?";
+  for (const [url, status] of statuses) (kinds[kindOf(url)] ??= {})[status] = (kinds[kindOf(url)][status] || 0) + 1;
+  // Many gone at once is the service's trouble, not the channels'.
+  const gone = new Set([...statuses].filter(([url, status]) => {
+    const kind = kinds[kindOf(url)];
+    const all = Object.values(kind).reduce((a, b) => a + b, 0);
+    return GONE.has(status) && [...GONE].reduce((n, s) => n + (kind[s] || 0), 0) < Math.max(3, all / 4);
+  }).map(([url]) => url));
+  return { gone, kinds };
+}
+
+/** Below this the services had a bad moment, and an older list is better. */
+const ENOUGH = 60;
+
+export async function buildLive({ now = Date.now(), get, probe = false }) {
+  const { sources, cable } = await readSources(now, get);
+  let kinds;
+  if (probe) {
+    const urls = choose({ sources, cable, now }).flatMap((c) => c.urls || []);
+    const found = await goneOf(urls);
+    kinds = found.kinds;
+    for (const s of sources) s.entries = s.entries.filter((e) => !found.gone.has(e.url));
+    kinds.gone = [...found.gone].length;
+  }
+  const channels = choose({ sources, cable, now });
+  if (channels.length < ENOUGH) throw new Error(`Only ${channels.length} channels`);
+  return { at: now, channels, kinds };
+}
+
+// --- The add-on ----------------------------------------------------------------
+
+export const FREE = "livetv:";
+export const GROUPS = LINEUP.map(([group]) => group);
+const PAGE = 100;
+const FRESH = 4 * HOUR;
+const KEEP_SECONDS = 3 * 86_400;
+
+export const isTown = (town) => town === "all" || Object.hasOwn(TOWNS, town);
+
+export const liveManifest = (origin, town) => ({
+  id: "community.livetv.picked",
+  version: "1.0.0",
+  name: "Live TV",
+  description: "Channels worth having, each with what is on. English only, sports first.",
+  logo: `${origin}/logo.png`,
+  resources: ["catalog", { name: "meta", types: ["tv"], idPrefixes: [FREE] }, { name: "stream", types: ["tv"], idPrefixes: [FREE] }],
+  types: ["tv"],
+  idPrefixes: [FREE],
+  catalogs: [{
+    type: "tv", id: "live", name: "Live TV",
+    extra: [{ name: "date" }, { name: "ids" }, { name: "genre", options: GROUPS }, { name: "skip" }, { name: "search" }],
+  }],
+  behaviorHints: { epgProvider: true, configurable: false },
+});
+
+// Kept in parts, as one stored value may be 2 MB at most.
+const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
+const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
+const partKey = (i) => `live1:${i}`;
+
+let held;
+let building;
+
+function build(memory, probe) {
+  const started = Date.now();
+  building ??= buildLive({ probe }).then((live) => {
+    held = live;
+    GROUPS.forEach((group, i) => memory.set(partKey(i), pack({ at: live.at, channels: live.channels.filter((c) => c.group === group) }), KEEP_SECONDS));
+    console.log(JSON.stringify({ event: "livetv", channels: live.channels.length, cable: live.channels.filter((c) => !c.urls).length, ms: Date.now() - started, probed: live.kinds }));
+    return live;
+  }).finally(() => (building = undefined));
+  return building;
+}
+
+async function stored(memory) {
+  const parts = await Promise.all(GROUPS.map((_, i) => memory.get(partKey(i), 2000)));
+  if (parts.some((part) => !part)) return null;
+  const read = parts.map(unpack);
+  return { at: Math.min(...read.map((part) => part.at)), channels: read.flatMap((part) => part.channels) };
+}
+
+/** Every channel as last built. An old list still answers at once, and is made again behind it. */
+export async function liveOf({ memory, later = () => {}, fresh = false }) {
+  if (fresh) return await build(memory, true);
+  if (!held || Date.now() - held.at > FRESH) held = (await stored(memory)) || held;
+  if (!held) return await build(memory, false);
+  if (Date.now() - held.at > FRESH) later(build(memory, true).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
+  return held;
+}
+
+/** The list for a town: other towns' news left out. */
+export const liveIn = (live, town) => ({ ...live, channels: live.channels.filter((c) => !c.town || c.town === town) });
+
+const preview = (c) => ({
+  id: c.id, type: "tv", name: c.name, logo: c.logo || undefined, poster: c.logo || undefined, posterShape: "square",
+  channelNumber: c.number, genres: [c.group],
+});
+const videos = (c, from, to) => c.programmes.filter((p) => p.stop > from && p.start < to).map((p) => ({
+  id: `${c.id}:${Math.floor(p.start / 1000)}`, title: p.title, startTime: new Date(p.start).toISOString(), endTime: new Date(p.stop).toISOString(),
+  overview: [p.part && p.part !== p.title ? p.part : "", p.about].filter(Boolean).join(". ").replace(/([.!?])\.\s/g, "$1 ") || undefined, thumbnail: p.icon || undefined, genres: [c.group],
+}));
+
+/** A page of channels; with a day, their programmes too. */
+export function liveCatalog(live, params) {
+  let list = live.channels;
+  const ids = params.get("ids");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") ? Date.parse(params.get("date")) : NaN;
+  const words = (params.get("search") || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (ids) {
+    const wanted = new Set(ids.split(","));
+    list = list.filter((c) => wanted.has(c.id));
+  } else {
+    if (params.get("genre")) list = list.filter((c) => c.group === params.get("genre"));
+    if (words.length) list = list.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
+    const skip = Math.max(0, Number(params.get("skip")) || 0);
+    list = list.slice(skip, skip + PAGE);
+  }
+  if (Number.isNaN(day)) return { metas: list.map(preview) };
+  return { metasDetailed: list.map((c) => ({ ...preview(c), videos: videos(c, day, day + 24 * HOUR) })) };
+}
+
+const channelIn = (live, id) => live.channels.find((c) => id === c.id || id.startsWith(`${c.id}:`));
+
+export function liveMeta(live, id) {
+  const c = channelIn(live, id);
+  return { meta: c ? { ...preview(c), description: c.group, videos: videos(c, 0, Infinity) } : null };
+}
+
+const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], [/\/rok-/, "The Roku Channel"], [/tubi/, "Tubi"]];
+
+export function liveStreams(live, id, now = Date.now()) {
+  const c = channelIn(live, id);
+  if (!c?.urls) return { streams: [] };
+  // A programme's own id plays the channel while it is on.
+  const start = Number(id.slice(c.id.length + 1)) * 1000;
+  if (start && !c.programmes.some((p) => Math.abs(p.start - start) < 1000 && p.start <= now && p.stop > now)) return { streams: [] };
+  return { streams: c.urls.map((url) => ({ url, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" })) };
+}

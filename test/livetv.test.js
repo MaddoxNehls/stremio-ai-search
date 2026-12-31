@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { choose, goneOf, liveCatalog, liveIn, liveManifest, liveMeta, liveStreams, readGuide, readList } from "../src/livetv.js";
+
+const now = Date.UTC(2026, 11, 31, 1, 30);
+const stamp = (at) => `${new Date(at).toISOString().replace(/\D/g, "").slice(0, 14)} +0000`;
+const programme = (channel, from, minutes, title, more = "") => `<programme start="${stamp(from)}" stop="${stamp(from + minutes * 60_000)}" channel="${channel}"><title>${title}</title>${more}</programme>`;
+const source = (list, guide) => {
+  const entries = readList(list);
+  return { entries, guide: readGuide(guide, new Set(entries.map((e) => e.id)), now - 36e5, now + 36e5 * 30) };
+};
+const entry = (id, name, url, logo = "") => `#EXTINF:-1 tvg-id="${id}" tvg-name="${name}" tvg-logo="${logo}" group-title="X, Y",${name}\n${url}\n`;
+
+const on = (id, title = "Something on") => programme(id, now - 18e5, 60, title);
+const samsung = source(
+  `#EXTM3U\n${entry("s1", "NFL Channel", "https://jmp2.uk/stvp-1", "https://x/nfl.png")}${entry("s2", "KGW", "https://jmp2.uk/stvp-2")}${entry("s3", "KOMO News Seattle", "https://jmp2.uk/stvp-3")}${entry("s4", "Noticias", "https://jmp2.uk/stvp-4")}${entry("s5", "UFC", "https://jmp2.uk/stvp-5")}`,
+  `<tv>${on("s1", "Chiefs &amp; Raiders")}${programme("s1", now + 18e5, 60, "Later")}${on("s2")}${on("s3")}${on("s4")}${on("s5", "No information")}</tv>`,
+);
+const pluto = source(entry("p1", "NFL Channel", "https://jmp2.uk/plu-1.m3u8"), `<tv>${on("p1")}</tv>`);
+const cable = {
+  channels: [
+    { id: "ustv-1", name: "ESPN", logo: "https://x/espn.png", streams: [{ url: "https://a/1", description: "HV:A" }] },
+    { id: "ustv-2", name: "Fox News", streams: [] },
+    { id: "ustv-3", name: "HBO", streams: [{ url: "https://a/3", description: "HV:B · Unverified" }] },
+    { id: "ustv-4", name: "FS1", streams: [{ url: "https://a/4", description: "" }] },
+  ],
+  guide: readGuide(`<tv>${on("ESPN.HD.us2", "SportsCenter")}${on("Fox.News.Channel.HD.us2")}${on("HBO.East.us2")}</tv>`, new Set(["ESPN.HD.us2", "Fox.News.Channel.HD.us2", "HBO.East.us2"]), now - 36e5, now + 36e5),
+};
+const live = { at: now, channels: choose({ sources: [samsung, pluto], cable, now }) };
+
+test("only channels with something on and something to play are listed", () => {
+  assert.deepEqual(live.channels.map((c) => [c.number, c.name]), [[101, "ESPN"], [102, "NFL Channel"], [201, "KGW"], [201, "KOMO News Seattle"]]);
+});
+
+test("a town sees its own news only", () => {
+  assert.deepEqual(liveIn(live, "portland").channels.map((c) => c.name), ["ESPN", "NFL Channel", "KGW"]);
+  assert.deepEqual(liveIn(live, "all").channels.map((c) => c.name), ["ESPN", "NFL Channel"]);
+});
+
+test("a day of the guide carries programmes, a plain list does not", () => {
+  const plain = liveCatalog(live, new URLSearchParams("genre=Sports"));
+  assert.equal(plain.metas.length, 2);
+  assert.equal(plain.metas[1].videos, undefined);
+  const day = liveCatalog(live, new URLSearchParams({ ids: "livetv:nflchannel", date: "2026-12-31" })).metasDetailed;
+  assert.deepEqual(day.map((c) => c.videos.map((v) => v.title)), [["Chiefs & Raiders", "Later"]]);
+  assert.equal(liveMeta(live, "livetv:nflchannel").meta.videos.length, 2);
+  assert.equal(liveMeta(live, "nope").meta, null);
+});
+
+test("a channel plays from every service that has it, cable from its own add-on", () => {
+  assert.deepEqual(liveStreams(live, "livetv:nflchannel", now).streams.map((s) => s.description), ["Samsung TV Plus", "Pluto TV"]);
+  const start = (now - 18e5) / 1000;
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, now).streams.length, 2);
+  assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, now).streams.length, 0);
+  assert.deepEqual(liveStreams(live, "ustv-1", now).streams, []);
+  assert.deepEqual(liveManifest("https://x", "all").idPrefixes, ["livetv:"]);
+});
+
+test("addresses that are gone are dropped, unless a whole service fails", async () => {
+  const urls = Array.from({ length: 12 }, (_, i) => `https://jmp2.uk/stvp-${i}`).concat(Array.from({ length: 12 }, (_, i) => `https://jmp2.uk/plu-${i}`));
+  const { gone } = await goneOf(urls, async (url) => new Response(null, { status: url.includes("plu-") || url.endsWith("-3") ? 404 : 200 }));
+  assert.deepEqual([...gone], ["https://jmp2.uk/stvp-3"]);
+});

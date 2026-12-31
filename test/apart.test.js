@@ -71,3 +71,29 @@ test("the true story may be told whole, and only then", () => {
   assert.match(system({}), /SPOILERS/);
   assert.match(system({ watched: "2026-12-20 Life of Pi (2012)" }), /WATCHED on this TV[^]*Life of Pi/);
 });
+
+test("only a win of a big award makes the line", async () => {
+  const { bigWin, scoresFrom, factsOf } = await import("../src/facts.js");
+  assert.deepEqual(bigWin("Won 7 Oscars. 370 wins & 378 nominations total"), { award: "oscar", count: 7 });
+  assert.deepEqual(bigWin("Won 1 Oscar. 9 wins & 2 nominations total"), { award: "oscar", count: 1 });
+  assert.deepEqual(bigWin("Won 21 Primetime Emmys. 100 wins total"), { award: "emmy", count: 21 });
+  assert.deepEqual(bigWin("Won 2 BAFTA Film Awards. 4 wins total"), { award: "bafta", count: 2 });
+  for (const none of ["Nominated for 3 Oscars. 20 wins & 90 nominations total", "3 wins & 5 nominations total", "Won 1 Saturn Award. 2 wins", "", undefined]) assert.equal(bigWin(none), null);
+  assert.deepEqual(scoresFrom({ ratings: [{ source: "imdb", value: 8.3 }, { source: "tomatoes", value: 93 }, { source: "popcorn", value: 91 }, { source: "letterboxd", value: 4.2 }, { source: "trakt", value: 80 }, { source: "metacritic", value: null }] }).map((s) => `${s.source} ${s.value}/${s.scale}`),
+    ["imdb 8.3/10", "tomatoes 93/100", "tomatoesAudience 91/100", "letterboxd 4.2/5"]);
+
+  const shared = memory();
+  let asked = 0;
+  globalThis.fetch = async (url) => {
+    asked++;
+    if (String(url).includes("cinemeta")) return Response.json({ meta: { awards: "Won 7 Oscars. 1 win" } });
+    assert.match(String(url), /mdblist\.com\/imdb\/movie\/tt15398776\?apikey=mine$/);
+    return Response.json({ ratings: [{ source: "tomatoes", value: 93 }] });
+  };
+  const video = { type: "movie", id: "tt15398776" };
+  const once = await factsOf({ memory: shared, video, key: "mine" });
+  assert.deepEqual(once, { scores: [{ source: "tomatoes", value: 93, scale: 100 }], win: { award: "oscar", count: 7 }, complete: true });
+  await factsOf({ memory: shared, video, key: "mine" });
+  assert.equal(asked, 2);
+  assert.equal((await factsOf({ memory: memory(), video, key: "" })).complete, false);
+});

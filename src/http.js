@@ -7,6 +7,8 @@ import { openMemory } from "./memory.js";
 import { refine } from "./refine.js";
 import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
+import { factsOf } from "./facts.js";
+import { isTown, liveCatalog, liveIn, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
 import { createTmdb, displayTitle, releaseDate, TmdbError } from "./tmdb.js";
@@ -114,6 +116,12 @@ const asks = {
   async credits({ tmdb, params }) {
     const id = params.get("type") === "series" ? `${params.get("id")}:1:1` : params.get("id");
     return await creditsOf(tmdb, parseVideoId(params.get("type"), id));
+  },
+
+  /** Scores and big awards for the title someone is on. */
+  async facts({ tmdb, memory, params }) {
+    const id = params.get("type") === "series" ? `${params.get("id")}:1:1` : params.get("id");
+    return await factsOf({ tmdb, memory, video: parseVideoId(params.get("type"), id) });
   },
 
   async spent({ config }) {
@@ -275,7 +283,9 @@ async function ask(request, { token, name, url }) {
   }
   if (!Object.hasOwn(asks, name)) return json({ error: "Not found" }, { status: 404 });
   try {
-    return json(await asks[name]({ config, tmdb, memory, params: url.searchParams }));
+    const data = await asks[name]({ config, tmdb, memory, params: url.searchParams });
+    // The same for a day, so moving back to a title shows them at once.
+    return json(data, name === "facts" && data.complete ? { cache: cacheFor(HOUR, DAY) } : {});
   } catch (error) {
     if (error instanceof TmdbError) return json({ error: error.message }, { status: 502 });
     throw error;
@@ -370,6 +380,28 @@ async function runAction(name, request) {
   }
 }
 
+/** Live TV as its own add-on: /live/<town>/... holds nothing private. */
+async function live({ parts, origin }) {
+  const memory = openMemory();
+  if (parts.length === 2 && parts[1] === "refresh") {
+    // Once an hour at most, whoever asks.
+    if (await memory.get("live-refresh")) return json({ ok: true, fresh: true });
+    memory.set("live-refresh", 1, HOUR);
+    const { channels, kinds } = await liveOf({ memory, fresh: true });
+    return json({ ok: true, channels: channels.length, kinds });
+  }
+  const [, town, resource, type, ...rest] = parts;
+  if (!isTown(town)) return json({ error: "Not found" }, { status: 404 });
+  if (resource === "manifest.json" && parts.length === 3) return json(liveManifest(origin, town), { cache: cacheFor(HOUR, HOUR) });
+  if (type !== "tv" || !rest.length || !rest.at(-1).endsWith(".json")) return json({ error: "Not found" }, { status: 404 });
+  const [id, extra = ""] = rest.join("/").slice(0, -5).split("/");
+  const now = liveIn(await liveOf({ memory, later: memory.later }), town);
+  if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra)), { cache: cacheFor(300, HOUR, HOUR) });
+  if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id)), { cache: cacheFor(300, HOUR) });
+  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id)), { cache: cacheFor(0, 60) });
+  return json({ error: "Not found" }, { status: 404 });
+}
+
 /** The whole add-on as one Request -> Response function. */
 export async function handle(request) {
   const url = new URL(request.url);
@@ -388,6 +420,7 @@ export async function handle(request) {
       return json(startPairing(openMemory()));
     }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Not found" }, { status: 404 });
+    if (parts[0] === "live") return await live({ parts, origin });
     if (parts.length === 1 && parts[0] === "health") {
       const memory = openMemory();
       const remembered = !!(await memory.get("health"));

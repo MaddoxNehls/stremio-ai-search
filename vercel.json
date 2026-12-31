@@ -8,6 +8,7 @@
   "functions": {
     "api/index.js": { "maxDuration": 60 }
   },
+  "crons": [{ "path": "/live/refresh", "schedule": "0 12 * * *" }],
   "rewrites": [
     { "source": "/", "destination": "/configure.html" },
     { "source": "/configure", "destination": "/configure.html" },
