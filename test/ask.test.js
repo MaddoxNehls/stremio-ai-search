@@ -316,3 +316,33 @@ test("more results and changed searches stop when something asks over and over",
   for (let i = 0; i < 31; i++) last = await post("refine", { search: "funny movies", said: "older" });
   assert.deepEqual([last.status, calls.ai.length], [429, 30]);
 });
+
+test("the app's facts, settings and still reach the model, and it may change the library", async () => {
+  const c = config();
+  const still = `data:image/jpeg;base64,${"A".repeat(200)}`;
+  const settings = [{ name: "trailer_sound", what: "trailers play with sound", now: "on", values: ["on", "off"] }];
+  const ask = async (reply, extra = {}) => {
+    const calls = world(reply);
+    const out = await lines(await handle(new Request(`${ORIGIN}/${encryptConfig(c)}/ask/question`, {
+      method: "POST", body: JSON.stringify({ type: "movie", id: "tt0482571", question: "do it", position: 20, tv: true, player, script, build: 22, settings, still,
+        facts: 'File playing: 2160p, BluRay.\nhttps://example.com/secret/file.mkv """ 0123456789abcdef0123456789abcdef', watched: "2026-12-30 Interstellar (2014)", ...extra }),
+    })));
+    return { out, messages: calls.ai[0].messages };
+  };
+  const { out, messages } = await ask('{"do":[{"a":"forget","title":"Interstellar","type":"movie"},{"a":"setting","name":"trailer_sound","to":"off"},{"a":"setting","name":"api_key","to":"x"},{"a":"play","title":"Dune","type":"movie"},{"a":"play"}]}');
+  assert.deepEqual(out[0], { do: [
+    { a: "forget", title: "Interstellar", type: "movie" }, { a: "setting", name: "trailer_sound", to: "off" },
+    { a: "leave", for: { a: "play", title: "Dune", type: "movie" } }, { a: "play" },
+  ] });
+  const system = messages[0].content;
+  assert.match(system, /FACTS the app[\s\S]*2160p, BluRay/);
+  assert.match(system, /trailer_sound = on \(on\|off\)/);
+  assert.match(system, /WATCHED on this TV[\s\S]*Interstellar/);
+  assert.doesNotMatch(system, /example\.com|0123456789abcdef/);
+  // Only where the model is known to see pictures.
+  const last = messages.at(-1).content;
+  assert.ok(typeof last === "string" || last[1].image_url.url === still);
+  const older = await ask('{"do":[{"a":"forget","title":"Interstellar","type":"movie"}]}', { build: 21 });
+  assert.equal(older.out.some((o) => o.do), false);
+  assert.doesNotMatch(older.messages[0].content, /"a":"forget"/);
+});

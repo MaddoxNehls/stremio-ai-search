@@ -95,7 +95,7 @@ export async function describe(tmdb, video) {
   if (!id) return null;
   const isMovie = video.type === "movie";
   const [title, episode] = await Promise.all([
-    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits,keywords" : "aggregate_credits,keywords" }),
+    tmdb.get(`/${isMovie ? "movie" : "tv"}/${id}`, { append_to_response: isMovie ? "credits,keywords,release_dates,watch/providers" : "aggregate_credits,keywords,content_ratings,watch/providers" }),
     isMovie ? null : tmdb.get(`/tv/${id}/season/${video.season}/episode/${video.episode}`, { append_to_response: "credits" }).catch(() => null),
   ]);
   const regulars = episode?.credits?.cast?.length ? episode.credits.cast : (title.credits || title.aggregate_credits)?.cast || [];
@@ -124,7 +124,47 @@ export async function describe(tmdb, video) {
     creators: (title.created_by || []).map((c) => c.name),
     extraScenes: isMovie ? extraScenesOf(title.keywords) : null,
     trueStory: isTrueStory(title.keywords),
+    facts: factLines(title, { isMovie, season: video.season }),
   };
+}
+
+const money = (n) => (n >= 1e9 ? `$${(n / 1e9).toFixed(2)} billion` : n >= 1e6 ? `$${Math.round(n / 1e6)} million` : null);
+const names = (list, most = 5) => (list || []).map((x) => x.name || x.english_name).filter(Boolean).slice(0, most).join(", ");
+
+/** What else is known of a title, in lines for the model. Nothing of it gives the story away. */
+export function factLines(title, { isMovie, season, country = "US" } = {}) {
+  const local = (data) => (data?.results || []).find((r) => r.iso_3166_1 === country);
+  const rating = isMovie
+    ? (local(title.release_dates)?.release_dates || []).map((d) => d.certification).find(Boolean)
+    : local(title.content_ratings)?.rating;
+  const { cinema, home } = isMovie ? releaseDates(title.release_dates, country) : {};
+  const streams = names((title["watch/providers"]?.results?.[country]?.flatrate || []).map((p) => ({ name: p.provider_name })), 6);
+  const next = title.next_episode_to_air;
+  const last = title.last_episode_to_air;
+  const code = (e) => `season ${e.season_number}, episode ${e.episode_number}${e.air_date ? ` on ${e.air_date}` : ""}`;
+  const seasons = (title.seasons || []).filter((s) => s.season_number > 0);
+  const here = seasons.find((s) => s.season_number === season);
+  return [
+    rating && `Age rating: ${rating}`,
+    title.tagline && `Tagline: ${title.tagline}`,
+    title.original_title && title.original_title !== title.title && `Original title: ${title.original_title}`,
+    title.original_name && title.original_name !== title.name && `Original title: ${title.original_name}`,
+    names(title.spoken_languages) && `Made in the language: ${names(title.spoken_languages)}`,
+    names(title.production_countries) && `Countries: ${names(title.production_countries)}`,
+    names(title.production_companies) && `Studios: ${names(title.production_companies)}`,
+    names(title.networks) && `Network: ${names(title.networks)}`,
+    cinema && `In cinemas: ${cinema}`,
+    home && `At home: ${home}`,
+    money(title.budget) && `Budget: ${money(title.budget)}`,
+    money(title.revenue) && `Box office worldwide: ${money(title.revenue)}`,
+    title.belongs_to_collection?.name && `Part of: ${title.belongs_to_collection.name}`,
+    !isMovie && title.status && `Status: ${title.status}`,
+    seasons.length > 0 && `Seasons: ${seasons.length}, episodes: ${title.number_of_episodes || seasons.reduce((n, s) => n + (s.episode_count || 0), 0)}`,
+    here && `Episodes in season ${season}: ${here.episode_count}`,
+    last && `Newest episode out: ${code(last)}`,
+    next && `Next new episode: ${code(next)}`,
+    streams && `Streams in the US on: ${streams} (they may also have it in other ways)`,
+  ].filter(Boolean);
 }
 
 /** Whether something comes during or after the credits, or null when TMDB doesn't say so. */

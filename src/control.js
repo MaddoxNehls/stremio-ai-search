@@ -60,6 +60,57 @@ export function readScript(value) {
   return lines;
 }
 
+const TITLED = `"title":"exact title","type":"movie"`;
+const LIBRARY = (here) => `
+You can also change their library and the app. Several at once are fine.
+{"a":"forget",${TITLED}} takes a title out of their watch history ("delete Interstellar from my previous watches"). For a show use "type":"series", which takes out all its episodes, or add "season", or "season" and "episode", for only those.
+{"a":"unresume",${TITLED}} only takes it out of Continue Watching.
+{"a":"watched",${TITLED},"on":true} marks it as watched, "on":false as not watched. Add "season" and "episode" for one episode.
+{"a":"favourite",${TITLED},"on":true} puts it in their favorites, which is also their list or watchlist. "on":false takes it out.
+{"a":"untell",${TITLED}} no longer tells them when that film is out.
+{"a":"restore"} puts back the last of these changes, for "undo that" or "put it back".
+{"a":"setting","name":"...","to":"..."} changes a setting for good, by its name and one of its values under SETTINGS. When something only needs to change for what plays now, use the action for that instead.
+What they say is heard by a microphone, so a title may be slightly wrong: take the real title it sounds like, and for the history the one in WATCHED. Do what they ask without asking whether they are sure, as it can be put back. Never empty the whole history or change many titles they didn't name or describe: say that the History page has a button for that. What you can't do from here, such as adding add-ons or signing in, say in one sentence, with where in the app it is if you know. Never say that something was done without writing its action.${here ? `
+To leave this for something else: {"a":"play",${TITLED},"year":2010} starts that title ("season" and "episode" for an episode), {"a":"show",${TITLED}} opens its page, {"a":"go","to":"home"} opens a page: home, discover, favourites, live, sports, history or settings. {"a":"play"} without a title only goes on after a pause.` : ""}`;
+
+/** Settings as the app lists them: [{ name, what, now, values }]. */
+export const readSettings = (input) =>
+  (Array.isArray(input) ? input : []).slice(0, 60).map((s) => ({
+    name: clip(s?.name, 40), what: clip(s?.what, 140), now: clip(s?.now, 30),
+    values: (Array.isArray(s?.values) ? s.values : []).slice(0, 12).map((v) => clip(v, 30)).filter(Boolean),
+  })).filter((s) => /^\w+$/.test(s.name) && s.values.length);
+
+/** Apps from build 22 on can change the library and settings. */
+const canChange = (player) => player.build >= 22;
+
+const libraryPrompt = (player, here) =>
+  canChange(player)
+    ? `${LIBRARY(here)}${player.settings?.length ? `\nSETTINGS:\n${player.settings.map((s) => `${s.name} = ${s.now} (${s.values.join("|")}): ${s.what}`).join("\n")}` : ""}`
+    : "";
+
+function checkLibrary(input, player) {
+  const a = input?.a;
+  if (!canChange(player)) return null;
+  if (a === "restore") return { a };
+  if (a === "setting") {
+    const setting = player.settings?.find((s) => s.name === input.name);
+    const to = typeof input.to === "boolean" ? (input.to ? "on" : "off") : String(input.to ?? "");
+    return setting?.values.includes(to) ? { a, name: setting.name, to } : null;
+  }
+  if (!["forget", "unresume", "untell", "watched", "favourite"].includes(a)) return null;
+  const title = clip(input.title, 150);
+  if (!title) return null;
+  const number = (n, low) => Number.isInteger(n) && n >= low && n < 5000;
+  return {
+    a, title,
+    ...((input.type === "movie" || input.type === "series") && { type: input.type }),
+    ...(number(input.year, 1880) && { year: input.year }),
+    ...(number(input.season, 0) && { season: input.season }),
+    ...(number(input.season, 0) && number(input.episode, 1) && { episode: input.episode }),
+    ...((a === "watched" || a === "favourite") && { on: input.on !== false }),
+  };
+}
+
 export const CONTROL = `
 YOU ALSO HOLD THE REMOTE. When they want something done instead of answered, do it: write one line of JSON and nothing else, {"do":[action, ...]}, with the actions in the order to carry them out. A question is never an action. If they want both, write the JSON line first and the answer after it.
 Actions:
@@ -87,7 +138,10 @@ const SCENE = `When they want a certain scene of a title ("play the docking scen
 "go" also knows sports: the page with games on now and next.`;
 
 /** Apps before build 7 know no `tell`, and before build 8 no scenes or sports page. */
-export const browsingPrompt = (build) => [BROWSING, build >= 7 && TELL, build >= 8 && SCENE].filter(Boolean).join("\n");
+export const browsingPrompt = (player) => {
+  const build = player?.build;
+  return [BROWSING, build >= 7 && TELL, build >= 8 && SCENE, player && libraryPrompt(player, false)].filter(Boolean).join("\n");
+};
 
 const PLACES = ["home", "discover", "favourites", "live", "history", "settings"];
 
@@ -127,15 +181,22 @@ export function describePlayer(player, position) {
   facts.push(p.subtitles.length ? `Subtitles${p.subtitles.some((s) => s.on) ? "" : " (off)"}: ${list(p.subtitles)}.` : "There are no subtitles.");
   if (p.chapters.length > 1) facts.push(`Chapters: ${p.chapters.map((c) => `${clock(c.at)} ${c.title}`.trim()).join("; ")}.`);
   if (p.sleep) facts.push(`Sleep timer: ${p.sleep}.`);
-  return `${extra.join("\n")}\nPLAYER: ${facts.join(" ")}`;
+  return `${extra.join("\n")}${libraryPrompt(p, true)}\nPLAYER: ${facts.join(" ")}`;
 }
 
 const within = (value, low, high) => (finite(value) === null ? null : Math.min(high, Math.max(low, value)));
 
 /** One action as the TV carries it out, or null when it makes no sense here. */
 export function checkAction(input, player) {
+  const change = checkLibrary(input, player);
+  if (change) return change;
   if (player.browsing) return checkBrowsing(input, player.build);
   const a = input && typeof input === "object" ? input.a : null;
+  // Another title or page, for an app that can leave the player for it.
+  if (canChange(player) && (["show", "go", "tell"].includes(a) || (a === "play" && input.title))) {
+    const next = checkBrowsing(input, player.build);
+    return next && { a: "leave", for: next };
+  }
   const known = (list) => {
     const i = list.findIndex((t) => t.id === String(input.to));
     return i < 0 ? null : i;
@@ -230,7 +291,7 @@ export function readReply(reply, player) {
     asked += actions.length || 1;
     text = [text.slice(0, found.index), end > 0 ? text.slice(end).replace(/^\s*```/, "") : ""].map((part) => part.trim()).filter(Boolean).join("\n");
   }
-  return { actions: wanted.map((w) => checkAction(w, player)).filter(Boolean).slice(0, 6), asked, text };
+  return { actions: wanted.map((w) => checkAction(w, player)).filter(Boolean).slice(0, 12), asked, text };
 }
 
 const FIND = `You find a moment in a film or episode so that a TV can jump to it.

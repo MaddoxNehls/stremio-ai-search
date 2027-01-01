@@ -1,7 +1,7 @@
-import { answer, buildQuestion } from "./ask.js";
+import { answer, buildQuestion, modelFor } from "./ask.js";
 import { ConfigError, decryptConfig, encryptConfig, LIMITS, mergeSavedSecrets, normalizeBaseUrl, normalizeConfig, PROVIDERS, redactConfig } from "./config.js";
 import { explainStatus, LlmError, streamLines } from "./llm.js";
-import { readPlayer, readScript } from "./control.js";
+import { readPlayer, readScript, readSettings } from "./control.js";
 import { buildManifest, VERSION } from "./manifest.js";
 import { openMemory } from "./memory.js";
 import { refine } from "./refine.js";
@@ -237,6 +237,23 @@ function dialogueFrom(value, max) {
   return end.slice(end.indexOf("\n") + 1);
 }
 
+const SCORES_MS = 1200; // after the title is known
+const MAX_FACTS = 7000;
+/** A small JPEG from the app's own seek bar pictures. */
+const STILL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]{100,260000}={0,2}$/;
+
+/** What the app says of itself, without an address or key that a file's name may carry. */
+const plainFacts = (value) =>
+  typeof value === "string"
+    ? value.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, "").replace(/\b[A-Za-z0-9]{32,}\b/g, "").replace(/"{3,}/g, '"').slice(0, MAX_FACTS).trim()
+    : "";
+
+const SCORE_NAMES = { imdb: "IMDb", tomatoes: "Rotten Tomatoes critics", tomatoesAudience: "Rotten Tomatoes audience", metacritic: "Metacritic", letterboxd: "Letterboxd" };
+const AWARD_NAMES = { oscar: "Oscars", emmy: "Emmys", globe: "Golden Globes", bafta: "BAFTAs" };
+const scoresLine = (known) =>
+  [...(known?.scores || []).map(({ source, value, scale }) => `${SCORE_NAMES[source] || source} ${value}${scale === 100 ? "%" : ` of ${scale}`}`),
+    known?.win && `won ${known.win.count} ${AWARD_NAMES[known.win.award]}`].filter(Boolean).join(", ");
+
 /** For a player that knows a title only by name. */
 async function findByName(tmdb, { type, name, year, season, episode }) {
   const query = clip(name, 200);
@@ -277,20 +294,25 @@ async function askQuestion(request, { config, tmdb, memory }) {
     return json({ error: refused }, { status: 429 });
   }
   const recap = input.recap === true && !browsing;
+  const scored = described.then((w) => w && factsOf({ tmdb, memory, video: { type: w.type, id: w.id } })).then(scoresLine).catch(() => "");
   const position = typeof input.position === "number" && input.position >= 0 && input.position < 1000 ? input.position : undefined;
   const known = await Promise.race([described, new Promise((resolve) => setTimeout(resolve, DESCRIBE_MS).unref())]);
   const watching = known || byNameOnly(input);
+  const scores = await Promise.race([scored, new Promise((resolve) => setTimeout(resolve, SCORES_MS, "").unref())]);
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
   // A TV that can be controlled sends every line with its time; the answer still only gets what was said so far.
-  const player = browsing ? { browsing, build: Number(input.build) || 0 } : readPlayer(input.player);
+  const player = browsing ? { browsing } : readPlayer(input.player);
+  if (player) Object.assign(player, { build: Number(input.build) || 0, settings: readSettings(input.settings) });
+  const still = !recap && modelFor(config.ai).sees && STILL.test(input.still || "") ? input.still : undefined;
   const script = player && !browsing ? readScript(input.script) : [];
   const at = (position || 0) * 60;
   const said = script.length ? script.filter((line) => line.at <= at + 1).map((line) => line.text).join("\n") : input.dialogue;
   const messages = buildQuestion({
     watching, question, history, spoilers: input.spoilers === true, startedAt: Number(input.startedAt) || null,
     truth: browsing && input.truth === true && !!watching,
-    watched: browsing && typeof input.watched === "string" ? input.watched.replace(/"{3,}/g, '"').slice(0, MAX_WATCHED) : "",
+    facts: plainFacts(input.facts), scores, still,
+    watched: typeof input.watched === "string" ? input.watched.replace(/"{3,}/g, '"').slice(0, MAX_WATCHED) : "",
     about: clip(input.about, 100), position, recap, tv: input.tv === true, player, browsing,
     dialogue: dialogueFrom(said, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
