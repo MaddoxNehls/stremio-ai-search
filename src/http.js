@@ -237,7 +237,7 @@ function dialogueFrom(value, max) {
   return end.slice(end.indexOf("\n") + 1);
 }
 
-const SCORES_MS = 1200; // after the title is known
+const SCORES_MS = 300; // after the title is known; the model can look them up too
 const MAX_FACTS = 8000;
 /** A small JPEG from the app's own seek bar pictures. */
 const STILL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]{100,260000}={0,2}$/;

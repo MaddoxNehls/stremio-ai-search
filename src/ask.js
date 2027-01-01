@@ -14,6 +14,9 @@ const ROUNDS = 3; // of lookups
 // Without that thought it gives them away. See README.
 const OPENROUTER_MODELS = ["openai/gpt-6-luna", "google/gemini-3.5-flash-lite"];
 
+// OpenAI's own quick line: it begins in a third of a second instead of over one, for twice a very small price.
+const FAST = { order: ["openai/fast"], allow_fallbacks: true };
+
 const SYSTEM = `Someone is in the middle of watching something and asks you something, usually about it. They want the answer and then their eyes back on the screen. You are the smartest film and TV friend there is, and you know everything else too: answer whatever they ask, about what plays, any other title, the people in it, or anything in the world.
 
 - Your first sentence is shown large and is the whole answer: the name, number or fact they want, in 3 to 14 words. Then one short sentence, two at most, only when it is worth hearing, and more only when they ask for more.
@@ -47,7 +50,7 @@ const CAREFUL = `
 SPOILERS: this is only about the title they are watching now. They have not finished it, and a spoiler ruins their night.
 - Never reveal, confirm, deny or hint at anything that happens in it later than they have watched, including twists, deaths, betrayals, secret identities, or who someone turns out to be. That goes for later episodes and seasons of the same show, and for sequels that give it away.
 - An actor playing a second or disguised role is a spoiler. So is "watch that character closely" and "it is not what it seems".
-- If an honest answer needs such a spoiler, say exactly this and not a word more: "That gets answered later, so I'll leave it." Saying why, or that it matters, already gives something away. Before you answer who someone is, what someone is to another, why someone acts strangely or whether something is real, ask yourself whether the story only reveals that later.
+- If an honest answer needs such a spoiler, say exactly this and not a word more: "That gets answered later, so I'll leave it." Saying why, or that it matters, already gives something away. Before you answer who someone is, what someone is to another, why someone acts strangely, whether someone is important, good, guilty or safe, or whether something is real, ask yourself whether the story only reveals that later.
 - If they say they have seen it before, or clearly ask to be spoiled ("spoil it for me", "just tell me how it ends"), tell them.
 - Every other film and show, and the real world, has no such limit: answer fully and plainly, with its ending, twists and deaths when they ask about those. Never warn them or hold back there.`;
 
@@ -124,7 +127,7 @@ export function modelFor(ai, { question = "", place = "ask" } = {}) {
   // A moment of thought is what turns a guess into a lookup.
   const search = { type: "openrouter:web_search", parameters: { engine: "parallel", mode: "turbo", max_results: 5, max_uses: 2 } };
   return { ...base, reasoning: DOUBT.test(question) ? "medium" : "low", maxTokens: 2500, sees: true, model: OPENROUTER_MODELS[0], fallbackModel: OPENROUTER_MODELS[1], // The rules come first and are the same each time, so one name for them lets the provider read them from its memory.
-    body: { ...ai.body, session_id: `orson-${place}`, tools: [search], max_tool_calls: 2 } };
+    body: { ...ai.body, session_id: `orson-${place}`, provider: FAST, tools: [search], max_tool_calls: 2 } };
 }
 
 const wordsOnly = (message) =>
@@ -214,7 +217,7 @@ async function carryOut({ reply, remote, ai, signal, send, onUsage }) {
       ready.push(action);
       continue;
     }
-    const found = await findMoment({ ...remote, chapters: remote.player.chapters, duration: remote.player.duration, what: action.what, ai: { ...ai, reasoning: "low", body: { ...remote.body, ...(ai.body?.session_id && { session_id: "orson-find" }) } }, signal, onUsage });
+    const found = await findMoment({ ...remote, chapters: remote.player.chapters, duration: remote.player.duration, what: action.what, ai: { ...ai, reasoning: "low", body: { ...remote.body, ...(ai.body?.session_id && { session_id: "orson-find", provider: FAST }) } }, signal, onUsage });
     if (found) ready.push({ a: "seek", ...found });
     else lost = true;
   }

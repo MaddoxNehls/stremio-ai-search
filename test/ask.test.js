@@ -113,6 +113,7 @@ test("a failed answer says what is wrong", async () => {
 test("OpenRouter gets the careful model and may search the web; others keep their own", () => {
   const online = modelFor({ ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1", body: { a: 1 } });
   assert.equal(online.model, "openai/gpt-6-luna");
+  assert.deepEqual(online.body.provider.order, ["openai/fast"]);
   assert.equal(online.reasoning, "low"); // without a thought it gives twists away
   assert.equal(modelFor({ ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1" }, { question: "are you sure about that" }).reasoning, "medium");
   assert.equal(online.body.tools[0].parameters.mode, "turbo"); // a fifth of the price of the usual one

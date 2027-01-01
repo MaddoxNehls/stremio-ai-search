@@ -52,7 +52,7 @@ Replace `/manifest.json` with `/ask` in your install link and open it on a phone
 - **Spoilers.** In the player, nothing that happens later in the title that plays is given away, unless the viewer asks for it or has seen it. Everything else is answered plainly.
 - **More results and extra scenes.** `POST /{link}/ask/more` finds more titles for a search and leaves out the ones already shown. `GET /{link}/ask/credits` says whether a film has a scene during or after its credits, from TMDB's keywords. `GET /app/tv` names the newest file of the TV app.
 - **No spoilers** unless the button is turned off. Second identities in the credits are hidden, and the model may only discuss earlier episodes.
-- **Model.** On OpenRouter it uses `openai/gpt-6-luna`, which thinks for a moment first (reasoning "low"). Without that it gives twists away. In a comparison of 26 questions about 14 films and shows it then kept every twist to itself, for a tenth of the price of a large model. It may search the web through Parallel's `turbo` mode, for 0.1 cent a search. Other providers use the model from your settings, without web search.
+- **Model.** On OpenRouter it uses `openai/gpt-6-luna`, which thinks for a moment first (reasoning "low"). Without that it gives twists away. In a comparison of 26 questions about 14 films and shows it then kept every twist to itself, for a tenth of the price of a large model. It may search the web through Parallel's `turbo` mode, for 0.1 cent a search. It uses OpenAI's quick line (`openai/fast`), so an answer usually begins within half a second. Other providers use the model from your settings, without web search.
 
 ## How a search works
 
