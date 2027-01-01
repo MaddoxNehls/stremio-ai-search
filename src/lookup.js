@@ -1,3 +1,4 @@
+import { kindOf } from "./control.js";
 import { comingSoon, newAtHome, topTen } from "./charts.js";
 import { factsOf } from "./facts.js";
 import { liveOf } from "./livetv.js";
@@ -32,7 +33,7 @@ const facts = (...parts) => parts.filter(Boolean).join(", ");
 const score = (x) => (x.vote_count >= 5 && x.vote_average ? `${x.vote_average.toFixed(1)}/10 from ${x.vote_count} votes` : "");
 const line = (item) => `${displayTitle(item)} (${facts(releaseDate(item).slice(0, 4), score(item))})`;
 const number = (n, low, high) => (Number.isInteger(n) && n >= low && n <= high ? n : undefined);
-const kind = (type) => (type === "series" ? "series" : type === "movie" ? "movie" : null);
+const kind = (type) => (["series", "movie"].includes(kindOf(type)) ? kindOf(type) : null);
 
 /** The title meant, as either kind when its name isn't found as the one that was given. */
 async function titled(tmdb, { title, type, year }) {

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, install } from "./fakes.js";
-import { buildQuestion, modelFor } from "../src/ask.js";
-import { browsingPrompt, checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
+import { buildQuestion, holdBack, modelFor } from "../src/ask.js";
+import { blocks, browsingPrompt, checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
 import { encryptConfig } from "../src/config.js";
 import { handle } from "../src/http.js";
 import { extraScenesOf, noteStarted, parseVideoId, plainCharacter, releaseDates, whatIsPlaying } from "../src/watching.js";
@@ -112,11 +112,21 @@ test("a failed answer says what is wrong", async () => {
 
 test("OpenRouter gets the careful model and may search the web; others keep their own", () => {
   const online = modelFor({ ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1", body: { a: 1 } });
-  assert.equal(online.model, "openai/gpt-6.1-terra");
+  assert.equal(online.model, "openai/gpt-6-luna");
+  assert.equal(online.reasoning, "low"); // without a thought it gives twists away
+  assert.equal(modelFor({ ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1" }, { question: "are you sure about that" }).reasoning, "medium");
+  assert.equal(online.body.tools[0].parameters.mode, "turbo"); // a fifth of the price of the usual one
+  assert.equal(holdBack("That gets answered later, so I’ll leave it. Her return matters."), "That gets answered later, so I'll leave it.");
+  assert.equal(holdBack("Adam Scott. That gets answered later, so I'll leave it."), "Adam Scott. That gets answered later, so I'll leave it.");
   assert.equal(online.body.tools[0].type, "openrouter:web_search");
   assert.equal(online.body.a, 1);
   assert.equal(modelFor(CONFIG.ai).model, "test-model");
   assert.match(buildQuestion({ question: "x", today: "2026-12-30" })[0].content, /not said what they are watching/);
+});
+
+test("what the model calls a show or a script's times may differ", () => {
+  assert.equal(checkAction({ a: "show", title: "Severance", type: "tv" }, { browsing: true, build: 26 }).type, "series");
+  assert.deepEqual(blocks([{ at: 10, text: "a" }, { at: 15, text: "b" }, { at: 18, text: "c" }]), [{ at: 10, text: "a / b" }, { at: 18, text: "c" }]);
 });
 
 test("an account that may not search the web still gets an answer", async () => {
@@ -164,7 +174,7 @@ test("a question from the TV carries the minute and what was just said", async (
   assert.match(short, /61 minutes into it/);
   assert.match(short, /\nLine 1999\n/);
   assert.doesNotMatch(short, /\nLine 0\n/);
-  assert.match(short, /10 to 40 words/);
+  assert.match(short, /8 to 30 words/);
   const recap = await ask({ dialogue: said, recap: true });
   assert.match(recap, /\nLine 0\n/);
   assert.match(recap, /caught up/);

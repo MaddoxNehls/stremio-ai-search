@@ -8,14 +8,15 @@ import { LOOKUPS, lookUp, readLook } from "./lookup.js";
  */
 const TIMEOUT_MS = 40_000;
 // A web search is silent for a few seconds, and two models searching cost twice.
-const PATIENCE_MS = 12_000;
+const PATIENCE_MS = 8_000;
 const ROUNDS = 3; // of lookups
-// Luna gives plot twists away and Haiku guesses; Terra did neither. See README.
-const OPENROUTER_MODELS = ["openai/gpt-6.1-terra", "google/gemini-3.8-flash"];
+// Luna with a moment of thought keeps twists to itself as well as Terra, for a tenth of the price.
+// Without that thought it gives them away. See README.
+const OPENROUTER_MODELS = ["openai/gpt-6-luna", "google/gemini-3.5-flash-lite"];
 
 const SYSTEM = `Someone is in the middle of watching something and asks you something, usually about it. They want the answer and then their eyes back on the screen. You are the smartest film and TV friend there is, and you know everything else too: answer whatever they ask, about what plays, any other title, the people in it, or anything in the world.
 
-- Answer the question in the first sentence, with the name, number or fact they want. Then at most a sentence or two that is worth hearing, unless they ask for more.
+- Your first sentence is shown large and is the whole answer: the name, number or fact they want, in 3 to 14 words. Then one short sentence, two at most, only when it is worth hearing, and more only when they ask for more.
 - Be specific: names, years, numbers. Have an opinion when they ask for one, and say which you would pick.
 - Plain text. No markdown, no lists, no links, no greeting, never repeat the question, and never end by offering more help.
 - What they say is heard by a microphone, so a word or name may be slightly wrong. Work out what they meant and answer that, without mentioning it. Ask back only when two readings are equally likely and it matters.
@@ -27,9 +28,9 @@ const SYSTEM = `Someone is in the middle of watching something and asks you some
 const BLIND = `
 - You cannot see the screen. If the answer depends on something only the picture shows, say what you would need to know.`;
 const ON_TV = `
-The answer appears beside the picture on a TV while it keeps playing: usually 10 to 40 words, and never more than 80.`;
+The answer appears beside the picture on a TV while it keeps playing: usually 8 to 30 words, and never more than 50.`;
 const ON_PAGE = `
-Nothing is playing: they are at the TV. The answer appears in a corner of it: usually 10 to 40 words, and never more than 90.`;
+Nothing is playing: they are at the TV. The answer appears in a corner of it: usually 8 to 35 words, and never more than 60.`;
 const WITH_FACTS = `
 - FACTS has the time, the file that plays with its picture and sound as the player measures them, its source and size, the other versions, the subtitles, what they watched before, and the app's own state. Questions about quality, resolution, HDR, Dolby, sound, speed, buffering, file size, language, when it ends, or "is there a better one" are answered from it, never with "I can't tell". Say it in everyday words, the gist first: "4K with Dolby Vision and Dolby Atmos, from a Blu-ray copy. About 60 megabits a second, which is as good as it gets at home." 3840 wide is 4K and 1920 wide is 1080p, even when black bars make it less tall. If the TV can't show what the file has, such as Dolby Vision, say what it shows instead. Leave out file names, groups and codecs unless they ask.
 - LIBRARY, when given, helps to choose for them and to know what they mean. Use it without listing it.
@@ -46,7 +47,7 @@ const CAREFUL = `
 SPOILERS: this is only about the title they are watching now. They have not finished it, and a spoiler ruins their night.
 - Never reveal, confirm, deny or hint at anything that happens in it later than they have watched, including twists, deaths, betrayals, secret identities, or who someone turns out to be. That goes for later episodes and seasons of the same show, and for sequels that give it away.
 - An actor playing a second or disguised role is a spoiler. So is "watch that character closely" and "it is not what it seems".
-- If an honest answer needs such a spoiler, say only: "That gets answered later, so I'll leave it." Then add something harmless and useful if there is anything.
+- If an honest answer needs such a spoiler, say exactly this and not a word more: "That gets answered later, so I'll leave it." Saying why, or that it matters, already gives something away. Before you answer who someone is, what someone is to another, why someone acts strangely or whether something is real, ask yourself whether the story only reveals that later.
 - If they say they have seen it before, or clearly ask to be spoiled ("spoil it for me", "just tell me how it ends"), tell them.
 - Every other film and show, and the real world, has no such limit: answer fully and plainly, with its ending, twists and deaths when they ask about those. Never warn them or hold back there.`;
 
@@ -110,13 +111,20 @@ export function buildQuestion({ watching, question, history = [], spoilers = fal
   ];
 }
 
-export function modelFor(ai) {
+/** Doubt is worth a longer thought. */
+const DOUBT = /\b(are you (really |absolutely )?sure|that'?s (not right|wrong|not true)|that isn'?t (right|true)|you'?re wrong|double[- ]?check|check (that )?again|look (it|that) up)\b/i;
+const LATER = /^\W*that gets answered later, so i[\u2019']ll leave it\.?/i;
+/** Whatever a model adds after holding back a spoiler is a hint. */
+export const holdBack = (text) => (LATER.test(text) ? "That gets answered later, so I'll leave it." : text);
+
+export function modelFor(ai, { question = "", place = "ask" } = {}) {
   const online = new URL(ai.baseUrl).hostname.endsWith("openrouter.ai");
   const base = { ...ai, reasoning: "auto", temperature: undefined, maxTokens: 900 };
   if (!online) return base;
   // A moment of thought is what turns a guess into a lookup.
-  const search = { type: "openrouter:web_search", parameters: { engine: "parallel", max_results: 5, max_uses: 2 } };
-  return { ...base, reasoning: "low", maxTokens: 2500, sees: true, model: OPENROUTER_MODELS[0], fallbackModel: OPENROUTER_MODELS[1], body: { ...ai.body, tools: [search], max_tool_calls: 2 } };
+  const search = { type: "openrouter:web_search", parameters: { engine: "parallel", mode: "turbo", max_results: 5, max_uses: 2 } };
+  return { ...base, reasoning: DOUBT.test(question) ? "medium" : "low", maxTokens: 2500, sees: true, model: OPENROUTER_MODELS[0], fallbackModel: OPENROUTER_MODELS[1], // The rules come first and are the same each time, so one name for them lets the provider read them from its memory.
+    body: { ...ai.body, session_id: `orson-${place}`, tools: [search], max_tool_calls: 2 } };
 }
 
 const wordsOnly = (message) =>
@@ -140,7 +148,8 @@ export function answer({ config, messages, signal, onDone, remote }) {
       };
       const sources = new Map();
       try {
-        const ai = modelFor(config.ai);
+        const question = wordsOnly(messages.at(-1)).content;
+        const ai = modelFor(config.ai, { question, place: remote?.find ? "find" : remote?.player.browsing ? "page" : "player" });
         const until = AbortSignal.any([stop.signal, AbortSignal.timeout(TIMEOUT_MS), ...(signal ? [signal] : [])]);
         let begun = false;
         let reply = "";
@@ -196,7 +205,8 @@ export function answer({ config, messages, signal, onDone, remote }) {
 
 /** Sends what the TV has to do and say. Resolves with the names of the actions, for the log. */
 async function carryOut({ reply, remote, ai, signal, send, onUsage }) {
-  const { actions, asked, text } = readReply(reply, remote.player);
+  const { actions, asked, text: words } = readReply(reply, remote.player);
+  const text = remote.player.browsing ? words : holdBack(words);
   const ready = [];
   let lost = false;
   for (const action of actions) {
@@ -204,7 +214,7 @@ async function carryOut({ reply, remote, ai, signal, send, onUsage }) {
       ready.push(action);
       continue;
     }
-    const found = await findMoment({ ...remote, chapters: remote.player.chapters, duration: remote.player.duration, what: action.what, ai: { ...ai, body: remote.body }, signal, onUsage });
+    const found = await findMoment({ ...remote, chapters: remote.player.chapters, duration: remote.player.duration, what: action.what, ai: { ...ai, reasoning: "low", body: { ...remote.body, ...(ai.body?.session_id && { session_id: "orson-find" }) } }, signal, onUsage });
     if (found) ready.push({ a: "seek", ...found });
     else lost = true;
   }
