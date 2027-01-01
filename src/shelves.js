@@ -81,23 +81,28 @@ function shuffled(list, seed) {
 
 const QUERY = `query($filter:TitleFilter,$first:Int!){popularTitles(country:US,first:$first,sortBy:POPULAR,filter:$filter){edges{node{content(country:US,language:"en"){title originalReleaseYear externalIds{imdbId tmdbId}}}}}}`;
 
+/** The titles JustWatch has for a filter, the most watched first. */
+export async function ask({ kind, filter, first, get = fetch }) {
+  const res = await get(JUSTWATCH, {
+    method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0" },
+    body: JSON.stringify({ query: QUERY, variables: { filter, first } }), signal: AbortSignal.timeout(WAIT_MS),
+  });
+  if (!res.ok) throw new Error(`JustWatch answered ${res.status}`);
+  const { data, errors } = await res.json();
+  if (!data?.popularTitles) throw new Error(`JustWatch said ${errors?.[0]?.message || "nothing"}`);
+  return (data.popularTitles.edges || []).flatMap(({ node }) => {
+    const { title, originalReleaseYear, externalIds } = node?.content || {};
+    const imdb = externalIds?.imdbId || "";
+    return title && /^tt\d+$/.test(imdb) ? [{ id: imdb, type: kind, name: title, year: String(originalReleaseYear || ""), tmdbId: externalIds.tmdbId }] : [];
+  });
+}
+
 /** One row's titles for today. */
 export async function shelf({ kind, id, tmdb, memory, now = Date.now(), get = fetch }) {
   const { daily, turns } = SHELVES[kind] || {};
   const found = daily && (Object.hasOwn(daily, id) ? daily[id] : Object.hasOwn(turns, id) ? turns[id] : null);
   if (!found) return [];
   const day = dayOf(now);
-  const all = await kept(memory, `shelf2:${kind}:${id}:${day}`, 12 * 3600, async () => {
-    const res = await get(JUSTWATCH, {
-      method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0" },
-      body: JSON.stringify({ query: QUERY, variables: { filter: found.filter(yearOf(now)), first: FOUND } }), signal: AbortSignal.timeout(WAIT_MS),
-    });
-    if (!res.ok) throw new Error(`JustWatch answered ${res.status}`);
-    return ((await res.json()).data?.popularTitles?.edges || []).flatMap(({ node }) => {
-      const { title, originalReleaseYear, externalIds } = node?.content || {};
-      const imdb = externalIds?.imdbId || "";
-      return title && /^tt\d+$/.test(imdb) ? [{ id: imdb, type: kind, name: title, year: String(originalReleaseYear || ""), tmdbId: externalIds.tmdbId }] : [];
-    });
-  });
+  const all = await kept(memory, `shelf2:${kind}:${id}:${day}`, 12 * 3600, () => ask({ kind, filter: found.filter(yearOf(now)), first: FOUND, get }));
   return withPosters(tmdb, kind, shuffled(all, day).slice(0, SHOWN));
 }

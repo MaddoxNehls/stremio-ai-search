@@ -9,6 +9,7 @@ import { readReport, saveReport } from "./reports.js";
 import { spentWith, tooMany } from "./spending.js";
 import { comingSoon, newAtHome, seriesOf, topTen } from "./charts.js";
 import { shelf, shelvesOf } from "./shelves.js";
+import { wallPart } from "./wall.js";
 import { extrasOf } from "./extras.js";
 import { factsOf } from "./facts.js";
 import { checkSome, isGone, playable, playsOf } from "./live-check.js";
@@ -154,7 +155,7 @@ const asks = {
     return { ...(tmdbId ? await seriesOf({ tmdb, tmdbId, memory }) : { name: "", films: [] }), complete: true };
   },
 
-  /** Rows of Discover: `top` for today's ten, `home` for what just came out, `soon` for theaters, `shelves` for the day's other rows and `shelf` for one of them. */
+  /** Rows of Discover: `top` for today's ten, `home` for what just came out, `soon` for theaters, `shelves` for the day's other rows, `shelf` for one of them and `wall` for a part of The Wall. */
   async lists({ tmdb, memory, params }) {
     const which = params.get("which");
     if (which === "top") return await topTen({ tmdb, memory });
@@ -165,6 +166,7 @@ const asks = {
     }
     if (which === "shelves") return { shelves: shelvesOf(params.get("kind")) };
     if (which === "shelf") return { films: await shelf({ kind: params.get("kind"), id: params.get("id"), tmdb, memory }) };
+    if (which === "wall") return { films: await wallPart({ part: params.get("part"), memory }) };
     return { films: [] };
   },
 
