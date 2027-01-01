@@ -47,10 +47,10 @@ export function buildQuestion({ watching, question, history = [], spoilers = fal
   const w = watching;
   const lines = [`Today is ${today}.`];
   if (w && browsing) {
-    lines.push(`ON SCREEN: the page of ${w.title} (${w.year}), ${w.type === "series" ? "a series" : "a film"}${w.runtime && w.type !== "series" ? `, ${w.runtime} minutes` : ""}. "It" and "this" mean that one.${truth ? "" : " They may not have seen it."}`);
+    lines.push(`ON SCREEN: the page of ${w.title}${w.year ? ` (${w.year})` : ""}, ${w.type === "series" ? "a series" : "a film"}${w.runtime && w.type !== "series" ? `, ${w.runtime} minutes` : ""}. "It" and "this" mean that one.${truth ? "" : " They may not have seen it."}`);
   } else if (w) {
     const isSeries = w.type === "series";
-    lines.push(`WATCHING: ${w.title} (${w.year}), ${isSeries ? `season ${w.season}, episode ${w.episode}${w.episodeTitle ? `, "${w.episodeTitle}"` : ""}, first aired ${w.date}` : "a film"}${w.runtime ? `, ${w.runtime} minutes` : ""}.`);
+    lines.push(`WATCHING: ${w.title}${w.year ? ` (${w.year})` : ""}, ${isSeries ? `season ${w.season ?? "unknown"}, episode ${w.episode ?? "unknown"}${w.episodeTitle ? `, "${w.episodeTitle}"` : ""}${w.date ? `, first aired ${w.date}` : ""}` : "a film"}${w.runtime ? `, ${w.runtime} minutes` : ""}.`);
     if (!spoilers) {
       lines.push(isSeries
         ? `They have seen everything before this episode, which you may discuss freely. Everything later in this episode or after it is a spoiler.`

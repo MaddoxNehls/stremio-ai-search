@@ -193,31 +193,44 @@ export function checkAction(input, player) {
   }
 }
 
-/** Splits a reply into what to do and what to say. `asked` counts the actions it wanted. */
-export function readReply(reply, player) {
-  const text = reply.trim().replace(/^```(?:json)?\s*/i, "");
-  const start = /^\{\s*"(?:do|a)"/.exec(text) ? 0 : -1;
-  if (start < 0) return { actions: [], asked: 0, text: reply.trim() };
-  // The end of the object, minding braces inside quotes.
+/** Where the object that begins at `from` ends, minding braces inside quotes; -1 when it is cut off. */
+function endOf(text, from) {
   let depth = 0;
   let quoted = false;
-  let end = -1;
-  for (let i = 0; i < text.length && end < 0; i++) {
+  for (let i = from; i < text.length; i++) {
     const c = text[i];
     if (quoted) {
       if (c === "\\") i++;
       else if (c === '"') quoted = false;
     } else if (c === '"') quoted = true;
     else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) end = i + 1;
+    else if (c === "}" && --depth === 0) return i + 1;
   }
-  let value = null;
-  try {
-    value = JSON.parse(text.slice(0, end));
-  } catch { /* cut off, or not JSON after all */ }
-  const wanted = [value?.do ?? (value?.a ? value : null)].flat().filter(Boolean);
-  const actions = wanted.map((w) => checkAction(w, player)).filter(Boolean).slice(0, 6);
-  return { actions, asked: wanted.length || 1, text: end > 0 ? text.slice(end).replace(/^\s*```/, "").trim() : "" };
+  return -1;
+}
+
+/**
+ * Splits a reply into what to do and what to say. `asked` counts the actions it
+ * wanted. The JSON belongs first, but now and then a model says a word before
+ * it or writes a line for each action, and none of that may be read out as it is.
+ */
+export function readReply(reply, player) {
+  let text = reply.trim();
+  const wanted = [];
+  let asked = 0;
+  for (let found; (found = /(?:(?:^|\n)[ \t]*(?:```(?:json)?\s*)?(?=\{\s*"a")|[ \t]*(?:```(?:json)?\s*)?(?=\{\s*"do"\s*:))/i.exec(text)); ) {
+    const start = found.index + found[0].length;
+    const end = endOf(text, start);
+    let value = null;
+    try {
+      value = JSON.parse(text.slice(start, end));
+    } catch { /* cut off, or not JSON after all */ }
+    const actions = [value?.do ?? (value?.a ? value : null)].flat().filter(Boolean);
+    wanted.push(...actions);
+    asked += actions.length || 1;
+    text = [text.slice(0, found.index), end > 0 ? text.slice(end).replace(/^\s*```/, "") : ""].map((part) => part.trim()).filter(Boolean).join("\n");
+  }
+  return { actions: wanted.map((w) => checkAction(w, player)).filter(Boolean).slice(0, 6), asked, text };
 }
 
 const FIND = `You find a moment in a film or episode so that a TV can jump to it.

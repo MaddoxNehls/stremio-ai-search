@@ -54,8 +54,8 @@ async function withNumbers(tmdb, list, extra = () => ({})) {
   return full.flatMap((item, i) => (/^tt\d+$/.test(item?.imdb_id || "") ? [named(item, extra(list[i], item))] : []));
 }
 
-/** Films that can be watched at home since the last few weeks, the most wanted first. */
-export const newAtHome = ({ tmdb, memory, now = Date.now() }) => kept(memory, `athome1:${dayAt(now)}`, 12 * HOUR, async () => {
+/** Films that can be watched at home since the last few weeks, the most wanted first. Like the charts, it changes at night. */
+export const newAtHome = ({ tmdb, memory, now = Date.now() }) => kept(memory, `athome1:${dayAt(now - 10 * 3_600_000)}`, 12 * HOUR, async () => {
   const base = {
     region: "US", with_release_type: "4", sort_by: "popularity.desc", "release_date.gte": dayAt(now - 30 * DAY_MS), "release_date.lte": dayAt(now),
     // An old film on sale again isn't new.
@@ -70,7 +70,7 @@ export const newAtHome = ({ tmdb, memory, now = Date.now() }) => kept(memory, `a
  * What comes to theaters next, soonest first among the ones people wait for,
  * each with its trailer. `trailerOf` gives none for a film that has none yet.
  */
-export const comingSoon = ({ tmdb, memory, trailerOf, now = Date.now() }) => kept(memory, `soon3:${dayAt(now)}`, 12 * HOUR, async () => {
+export const comingSoon = ({ tmdb, memory, trailerOf, now = Date.now() }) => kept(memory, `soon3:${dayAt(now - 10 * 3_600_000)}`, 12 * HOUR, async () => {
   const base = {
     region: "US", with_release_type: "3", sort_by: "popularity.desc", "release_date.gte": dayAt(now + DAY_MS), "release_date.lte": dayAt(now + 240 * DAY_MS),
     "primary_release_date.gte": dayAt(now - 60 * DAY_MS), with_original_language: "en",

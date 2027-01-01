@@ -37,11 +37,14 @@ const SERIES_WORDS = /\b(tv|t\.v\.?|tv-?shows?|television|shows|series|sitcoms?|
 // Show"), so it needs a neighbor that makes it a kind of program.
 const ONE_SHOW =
   /\b(?:kids?|children'?s?|family|cartoon|animated|anime|good|great|best|funny|new|old|scary|crime|comedy|drama|reality|cooking|game|a|an|some) show\b(?! (?:me|us)\b)|\bshow (?:about|where|like|to watch|for|set in)\b/;
-const NEGATION = /\b(?:no|not|without|except|excluding|exclude|non|minus)[ -]+(?:any |the )?([a-z' -]+?)(?=$|[,.;]| but | and (?!sci)| or )/g;
+const NEGATION = /\b(?:no|not(?! (?:too|so|very|that|just|only)\b)|without|except|excluding|exclude|non|minus)[ -]+(?:any |the )?([a-z' -]+?)(?=$|[,.;]| but | and (?!sci)| or )/g;
 const NEW_PLACES = /\bnew (york|zealand|orleans|jersey|mexico|england|delhi|wave|world|girl|age|testament|hope|year'?s?)\b/g;
 const NEXT_NOUN =
   /\bnew(?: [a-z'-]+){0,3} (movies?|films?|flicks?|shows?|series|releases?|seasons?|episodes?|documentar(?:y|ies)|thrillers?|comed(?:y|ies)|horrors?|dramas?|romances?|anime|sitcoms?|sci-?fi|westerns?|romcoms?|animation|fantasy|action)\b/;
 const NOT_RELEASE = /\b(set|takes? place|taking place|happen(?:s|ing)?|about|based|centered|focused|during)( (in|on|around|during))?( the)?( early| mid| late)?[ -]*$/;
+/** "Movies coming out this summer" are still to come; "a movie about coming out" is a theme. */
+const COMING_OUT = /\b(?:movies?|films?|shows?|series|seasons?|what(?:'?s| is)?|anything|something|stuff|that(?:'s| are| is)?)(?: [a-z'-]+){0,3} (?<!\babout )(?:coming|come|comes) out\b(?! of\b| stor)/;
+const EARLY_MS = 75 * 86_400_000; // before it a year has hardly any titles of its own
 const NUMBER_WORDS = { a: 1, one: 1, two: 2, couple: 2, three: 3, few: 3, four: 4, five: 5, six: 6, ten: 10 };
 const DECADE_WORDS = { twenties: 1920, thirties: 1930, forties: 1940, fifties: 1950, sixties: 1960, seventies: 1970, eighties: 1980, nineties: 1990 };
 
@@ -105,10 +108,20 @@ export function parseWindow(q, now, original = q) {
     const end = `${to}-12-31`;
     return { from: start, to: end < today ? end : today, label, fresh: to >= year - 1 };
   };
+  const early = now - Date.UTC(year, 0, 1) < EARLY_MS;
+  const ahead = (to, label) => ({ from: shift(now, { days: 1 }), to, label, fresh: true, upcoming: true });
   const isRelease = (index) => !NOT_RELEASE.test(q.slice(0, index));
 
   if (/\b(upcoming|coming soon|unreleased|not yet released)\b/.test(q)) {
     return { from: shift(now, { days: 1 }), to: shift(now, { months: 18 }), label: "upcoming", fresh: true, upcoming: true };
+  }
+  if (COMING_OUT.test(q)) {
+    const named = Number(q.match(/\b(20\d{2})\b/)?.[1]) || (/\bnext year\b/.test(q) ? year + 1 : /\bthis year\b/.test(q) ? year : 0);
+    if (named > year && named <= year + 2) return { from: `${named}-01-01`, to: `${named}-12-31`, label: String(named), fresh: true, upcoming: true };
+    if (named === year && today < `${year}-12-31`) return ahead(`${year}-12-31`, "this year");
+    const within = /\b(?:this|next) (week|month)\b/.exec(q);
+    if (within) return ahead(shift(now, { days: (within[1] === "week" ? 7 : 31) * (within[0].startsWith("next") ? 2 : 1) }), within[0]);
+    if (!named && !/\b(last|past|previous|since|after|before|recently|just|19\d\d|20\d\d|\d0'?s)\b/.test(q)) return ahead(shift(now, { months: 18 }), "coming out");
   }
   if (/\b(in|at) (the )?(theat(er|re)s|cinemas?)\b|\bnow playing\b/.test(q)) {
     return recent({ days: -75 }, "in theaters", { theaters: true });
@@ -123,7 +136,7 @@ export function parseWindow(q, now, original = q) {
   if (/\b(this|past|last) week\b/.test(q)) return recent({ days: -10 }, "this week");
   if (/\b(this|past) month\b/.test(q)) return recent({ days: -31 }, "this month");
   if (/\blast month\b/.test(q)) return recent({ days: -62 }, "last month");
-  if (/\bthis year\b/.test(q)) return span(year, year, "this year");
+  if (/\bthis year\b/.test(q)) return early ? recent({ days: -90 }, "this year") : span(year, year, "this year");
   if (/\blast year\b/.test(q)) return span(year - 1, year - 1, "last year");
   if (/\bpast year\b/.test(q)) return recent({ years: -1 }, "past year");
 
@@ -152,7 +165,7 @@ export function parseWindow(q, now, original = q) {
     const introduced = /\b(in|from|of|released|year)( the year)? $/.test(q.slice(0, m.index));
     const hasNoun = MOVIE_WORDS.test(q) || SERIES_WORDS.test(q) || Object.values(GENRES).some((g) => g.re.test(q));
     if (introduced || hasNoun) {
-      if (y > year) return { from: `${y}-01-01`, to: `${y}-12-31`, label: String(y), fresh: true, upcoming: true };
+      if (y > year || (y === year && early)) return { from: `${y}-01-01`, to: `${y}-12-31`, label: String(y), fresh: true, upcoming: true };
       return span(y, y, String(y));
     }
   }

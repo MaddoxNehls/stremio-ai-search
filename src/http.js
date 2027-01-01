@@ -205,14 +205,18 @@ const asks = {
 };
 
 const MAX_SHOWN = 400;
+/** The cheap model, asked twice for each row of films and shows. */
+const BY_HAND = { minute: 30, day: 300 };
 
 /** More results for a search, leaving out what the TV already shows. */
-async function moreResults(request, { config }) {
+async function moreResults(request, { config, memory }) {
   const input = await request.json().catch(() => null);
   const query = clip(input?.query, 300);
   if (!query || (input.type !== "movie" && input.type !== "series")) return json({ error: "Invalid request." }, { status: 400 });
   const seen = (Array.isArray(input.seen) ? input.seen : []).slice(0, MAX_SHOWN)
     .map((s) => ({ id: clip(s?.id, 20), name: clip(s?.name, 120), year: /^\d{4}$/.test(String(s?.year)) ? String(s.year) : "" })).filter((s) => s.name);
+  const refused = await tooMany({ household: `more:${householdOf(config)}`, memory, ...BY_HAND });
+  if (refused) return json({ error: refused }, { status: 429 });
   const result = await runMore({ config, type: input.type, query, seen });
   console.log(JSON.stringify({ event: "more", type: input.type, status: result.status, seen: seen.length, ...result.stats }));
   if (result.status === "error" && !result.metas.length) return json({ error: result.message }, { status: 502 });
@@ -222,6 +226,7 @@ async function moreResults(request, { config }) {
 const MAX_LINES = 60_000; // all of a long film's dialogue
 const MAX_WATCHED = 12_000;
 const RECENT_LINES = 9000; // about the last ten minutes
+const DESCRIBE_MS = 5000; // while TMDB is down, the TV gives up before three tries have failed
 
 /** What was said so far, whole lines only, newest kept. */
 function dialogueFrom(value, max) {
@@ -243,6 +248,12 @@ async function findByName(tmdb, { type, name, year, season, episode }) {
   return found ? parseVideoId(type, `tmdb:${found.id}${series ? `:${Number(season)}:${Number(episode)}` : ""}`) : null;
 }
 
+/** What is known without TMDB, so a question still says what it is about. */
+const byNameOnly = ({ type, name, year, season, episode }) =>
+  clip(name, 200) && (type === "movie" || type === "series")
+    ? { type, title: clip(name, 200), year: /^\d{4}$/.test(String(year)) ? String(year) : "", season: Number(season) || undefined, episode: Number(episode) || undefined, cast: [] }
+    : null;
+
 async function askQuestion(request, { config, tmdb, memory }) {
   let input;
   try {
@@ -252,18 +263,23 @@ async function askQuestion(request, { config, tmdb, memory }) {
   }
   const question = clip(input?.question, 500);
   if (!question) return json({ error: "Ask something first." }, { status: 400 });
+  // Asked with the talk button outside the player. The page of a show names no episode.
+  const browsing = input.browsing === true;
+  const id = browsing && input.type === "series" && /^[\w:]+$/.test(input.id) ? `${input.id}:1:1` : input.id;
+  // Costs nothing, so it doesn't wait for the count.
+  const described = (async () => {
+    const video = parseVideoId(input.type, id) || (await findByName(tmdb, browsing ? { ...input, season: 1, episode: 1 } : input));
+    return video && (await describe(tmdb, video));
+  })().catch(() => null);
   const refused = await tooMany({ household: householdOf(config), memory });
   if (refused) {
     console.log(JSON.stringify({ event: "question", refused: true }));
     return json({ error: refused }, { status: 429 });
   }
-  const id = input.browsing === true && input.type === "series" && /^[\w:]+$/.test(input.id) ? `${input.id}:1:1` : input.id;
-  const video = parseVideoId(input.type, id) || (await findByName(tmdb, input).catch(() => null));
-  // Asked with the talk button outside the player. The page of a show names no episode.
-  const browsing = input.browsing === true;
   const recap = input.recap === true && !browsing;
   const position = typeof input.position === "number" && input.position >= 0 && input.position < 1000 ? input.position : undefined;
-  const watching = video && (await describe(tmdb, video).catch(() => null));
+  const known = await Promise.race([described, new Promise((resolve) => setTimeout(resolve, DESCRIBE_MS).unref())]);
+  const watching = known || byNameOnly(input);
   const history = (Array.isArray(input.history) ? input.history : []).slice(-6)
     .map((turn) => ({ question: clip(turn?.question, 500), answer: clip(turn?.answer, 1500) })).filter((turn) => turn.question && turn.answer);
   // A TV that can be controlled sends every line with its time; the answer still only gets what was said so far.
@@ -282,8 +298,8 @@ async function askQuestion(request, { config, tmdb, memory }) {
   // The question itself is private and stays out of the logs.
   // `heard` is only when dictated text changed and how long it was, to tune how soon the TV's keyboard closes.
   const heard = /^[\d m|-]{1,1500}$/.test(input.heard || "") ? input.heard : undefined;
-  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!watching, tv: input.tv === true, browsing, heard, ...info, ms: Date.now() - started }));
-  const title = watching ? `${watching.title} (${watching.year})${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
+  const onDone = (info) => console.log(JSON.stringify({ event: "question", known: !!known, tv: input.tv === true, browsing, heard, ...info, ms: Date.now() - started }));
+  const title = watching ? `${watching.title}${watching.year ? ` (${watching.year})` : ""}${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
   // A scene asked for before it played is only looked for, without asking first what they want.
   const find = player && !browsing && !recap ? clip(input.find, 200) : "";
   const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body, find } : undefined;
@@ -303,13 +319,15 @@ async function ask(request, { token, name, url }) {
   }
   if (name === "more") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
-    return await moreResults(request, { config });
+    return await moreResults(request, { config, memory });
   }
   if (name === "refine") {
     if (request.method !== "POST") return json({ error: "Use POST." }, { status: 405 });
     const input = await request.json().catch(() => null);
     const [search, said] = [clip(input?.search, 300), clip(input?.said, 300)];
     if (!search || !said) return json({ error: "Invalid request." }, { status: 400 });
+    const refused = await tooMany({ household: `refine:${householdOf(config)}`, memory, ...BY_HAND });
+    if (refused) return json({ error: refused }, { status: 429 });
     const started = Date.now();
     const next = await refine({ ai: config.ai, search, said, signal: request.signal }).catch(() => null);
     console.log(JSON.stringify({ event: "refine", changed: !!next, ms: Date.now() - started }));
@@ -447,13 +465,14 @@ async function live({ parts, origin }) {
   }
   if (parts.length === 2 && parts[1] === "check") {
     // It takes minutes, so it goes on after the answer, which tells how the last one went.
+    // Twice an hour at most, whoever asks.
     const busy = await memory.get("live-checking");
     if (!busy) {
-      memory.set("live-checking", 1, 285);
+      memory.set("live-checking", 1, 1800);
       memory.later(liveOf({ memory }).then((live) => checkSome({ live, memory })).then((said) => {
         memory.set("live-check-last", said, 7 * 86_400);
         console.log(JSON.stringify({ event: "live-check", ...said }));
-      }));
+      }).catch((error) => console.log(JSON.stringify({ event: "live-check-failed", message: error.message }))));
     }
     return json({ ok: true, started: !busy, last: (await memory.get("live-check-last")) || null });
   }
@@ -462,12 +481,12 @@ async function live({ parts, origin }) {
   if (resource === "manifest.json" && parts.length === 3) return json(liveManifest(origin), { cache: cacheFor(HOUR, HOUR) });
   if (resource === "go" && parts.length === 5 && /^\d\.m3u8$/.test(rest[0])) {
     const address = liveAddress(await liveOf({ memory, later: memory.later }), decodeURIComponent(type), Number(rest[0][0]));
-    return address ? new Response(null, { status: 302, headers: { ...CORS, Location: address, "Cache-Control": "no-store" } }) : json({ error: "Not found" }, { status: 404 });
+    return address ? new Response(null, { status: 302, headers: { ...CORS, Location: address, "Cache-Control": cacheFor(0, 600) } }) : json({ error: "Not found" }, { status: 404 });
   }
   if (type !== "tv" || !rest.length || !rest.at(-1).endsWith(".json")) return json({ error: "Not found" }, { status: 404 });
   const [id, extra = ""] = rest.join("/").slice(0, -5).split("/");
-  const plays = await playsOf(memory);
-  const now = playable(await liveOf({ memory, later: memory.later }), plays);
+  const [plays, all] = await Promise.all([playsOf(memory), liveOf({ memory, later: memory.later })]);
+  const now = playable(all, plays);
   if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra), origin), { cache: cacheFor(300, HOUR, HOUR) });
   if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id), origin), { cache: cacheFor(300, HOUR) });
   if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`, { gone: (url) => isGone(plays, url) }), { cache: cacheFor(0, 60) });
@@ -477,9 +496,13 @@ async function live({ parts, origin }) {
 /** Games with the channel that shows each: nothing private, the same for everyone. */
 async function sports() {
   const memory = openMemory();
-  const channels = playable(await liveOf({ memory, later: memory.later }), await playsOf(memory));
+  // Without Live TV the games are still worth showing.
+  const live = Promise.all([liveOf({ memory, later: memory.later }), playsOf(memory)]).then(([all, plays]) => playable(all, plays)).catch((error) => {
+    console.log(JSON.stringify({ event: "sports-channels", message: error.message }));
+    return { channels: [] };
+  });
   try {
-    const page = await sportsPage({ live: channels, memory });
+    const page = await sportsPage({ live, memory });
     return json(page, { cache: page.live ? cacheFor(0, 25, 300) : cacheFor(0, 120, 600) });
   } catch (error) {
     console.log(JSON.stringify({ event: "sports-failed", message: error.message }));

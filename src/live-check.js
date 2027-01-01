@@ -59,8 +59,8 @@ export const isGone = (plays, url) => (plays[url]?.[0] || 0) >= FAILS;
 /** The list without the channels that no longer play anywhere. */
 export const playable = (live, plays) => ({ ...live, channels: live.channels.filter((c) => !c.urls || c.urls.some((url) => !isGone(plays, url))) });
 
-/** Tries the channels that were tried longest ago, for as long as there is time. One address that plays is enough. */
-export async function checkSome({ live, memory, ms = 280_000, get = fetch, pause = PAUSE_MS }) {
+/** Tries the channels that were tried longest ago, for as long as there is time: the function is stopped at 300 seconds, and then nothing is kept. One address that plays is enough. */
+export async function checkSome({ live, memory, ms = 240_000, get = fetch, pause = PAUSE_MS }) {
   const until = Date.now() + ms;
   const known = (await memory.get(KEY, 3000)) || {};
   const free = live.channels.filter((c) => c.urls);

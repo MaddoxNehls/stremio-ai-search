@@ -3,7 +3,7 @@ import test from "node:test";
 import { sortExtras } from "../src/extras.js";
 import { comingSoon, newAtHome, seriesOf, topTen } from "../src/charts.js";
 import { shelf, shelvesOf } from "../src/shelves.js";
-import { gamesOf, glow, LEAGUES, placeGames, readGames } from "../src/sports.js";
+import { gamesOf, glow, LEAGUES, placeGames, readGames, sportsPage } from "../src/sports.js";
 
 const now = Date.UTC(2026, 11, 31, 4);
 const none = { get: async () => undefined, set() {} };
@@ -132,4 +132,23 @@ test("one row's titles keep their order through a day and change on the next", a
   assert.deepEqual(await ask(now + 3_600_000), first);
   assert.notDeepEqual(await ask(now + 86_400_000), first);
   assert.deepEqual(await ask(now, "constructor"), []);
+});
+
+test("last night's game that still goes on past midnight is never kept as it was", async () => {
+  const kept = new Map();
+  const memory = { get: async (key) => kept.get(key), set: (key, value) => kept.set(key, value) };
+  const late = Date.UTC(2027, 0, 9, 6); // 1 in the morning in New York
+  const get = async (url) => new Response(JSON.stringify({ events: url.includes("20270108") ? [event("late", "Aa", "Bb", { state: "in", at: late - 2 * 36e5, period: 4, clock: "3:00" })] : [] }));
+  const games = await gamesOf({ memory, now: late, get, leagues: [league("nba")] });
+  assert.equal(games[0].state, "in");
+  assert.deepEqual([...kept.keys()], ["sports1:nba:20270110"]);
+});
+
+test("the games don't wait for Live TV, and show without it", async () => {
+  const at = Date.UTC(2027, 1, 1, 4);
+  const get = async () => new Response(JSON.stringify({ events: [event("1", "Aa", "Bb", { at: at + 36e5 })] }));
+  let asked = false;
+  const live = new Promise((resolve) => setTimeout(() => resolve({ channels: asked ? [{ id: "e", name: "ESPN" }] : [] }), 20));
+  const page = await sportsPage({ memory: none, now: at, live, get: (url) => ((asked = true), get(url)) });
+  assert.equal(page.games.find((g) => g.league === "nba").channel.name, "ESPN");
 });

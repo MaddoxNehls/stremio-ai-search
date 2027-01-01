@@ -93,3 +93,25 @@ test("running times are read, enforced and removed from the theme", () => {
   assert.equal(a("shows with episodes under 30 minutes").only, "series");
   assert.equal(a("movies like heat under 2 hours").like, "heat");
 });
+
+test("the first weeks of a year: 'this year' isn't a day long, and its films are mostly to come", () => {
+  const on = (q, day) => { const w = analyzeQuery(q, new Date(day)).window; return w && `${w.from}..${w.to}${w.upcoming ? " ahead" : ""}`; };
+  assert.equal(on("best movies this year", "2027-01-01T20:00:00Z"), "2026-10-03..2027-01-01");
+  assert.equal(on("best movies this year", "2027-06-01T20:00:00Z"), "2027-01-01..2027-06-01");
+  assert.equal(on("2027 movies", "2027-01-01T20:00:00Z"), "2027-01-01..2027-12-31 ahead");
+  assert.equal(on("2027 movies", "2027-06-01T20:00:00Z"), "2027-01-01..2027-06-01");
+});
+
+test("what is still coming out is looked for ahead, not behind", () => {
+  const ahead = (q) => { const w = a(q).window; return w?.upcoming ? `${w.from}..${w.to}` : null; };
+  assert.equal(ahead("movies coming out next year"), "2027-01-01..2027-12-31");
+  assert.equal(ahead("movies coming out in 2027"), "2027-01-01..2027-12-31");
+  assert.equal(ahead("what movies are coming out next month"), "2026-12-30..2027-03-01");
+  assert.equal(ahead("horror movies coming out soon"), "2026-12-30..2028-06-29");
+  for (const q of ["movies about coming out", "movies that came out last year", "gay movies coming out stories", "movies coming out of korea", "movies coming out since 2020"]) assert.equal(ahead(q), null, q);
+});
+
+test("'not too scary' softens a genre, 'not scary' leaves it out", () => {
+  assert.deepEqual([a("not too scary horror movies").excludeGenres, a("not too scary horror movies").genres, a("not too scary horror movies").only], [[], ["horror"], "movie"]);
+  assert.deepEqual(a("halloween movies, not scary").excludeGenres, ["horror"]);
+});

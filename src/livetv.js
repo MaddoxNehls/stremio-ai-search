@@ -220,11 +220,15 @@ const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
 const partKey = (i) => `live4:${i}`;
 
+const AGAIN = 10 * 60_000;
+
 let held;
 let building;
+let triedAt = 0;
 
 function build(memory) {
   const started = Date.now();
+  triedAt = started;
   building ??= buildLive().then((live) => {
     held = live;
     GROUPS.forEach((group, i) => memory.set(partKey(i), pack({ at: live.at, channels: live.channels.filter((c) => c.group === group) }), KEEP_SECONDS));
@@ -246,7 +250,8 @@ export async function liveOf({ memory, later = () => {}, fresh = false }) {
   if (fresh) return await build(memory);
   if (!held || Date.now() - held.at > FRESH) held = (await stored(memory)) || held;
   if (!held) return await build(memory);
-  if (Date.now() - held.at > FRESH) later(build(memory).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
+  // While the services are down, not with every request.
+  if (Date.now() - held.at > FRESH && Date.now() - triedAt > AGAIN) later(build(memory).catch((error) => console.log(JSON.stringify({ event: "livetv-failed", message: error.message }))));
   return held;
 }
 

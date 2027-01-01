@@ -146,16 +146,20 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
   const tmdb = createTmdb({ ...config.tmdb, adult: config.adult, signal: stopLookups.signal, memory });
 
   let badTmdbKey = false;
-  const watchKey = (error) => {
-    if (error instanceof TmdbError && error.status === 401) {
+  let lost = 0; // lookups TMDB gave no answer to, which says nothing about the titles
+  const watch = (error) => {
+    if (!(error instanceof TmdbError)) return;
+    if (error.status === 401) {
       badTmdbKey = true;
       stopModel.abort();
-    }
+    } else if (error.status !== 404) lost++;
   };
+  // Finding nothing is only worth remembering when everything was really looked up.
+  const nothing = () => done([], lost ? "partial" : "empty");
 
   try {
     // --- What the title index already knows -------------------------------
-    const titleHits = tmdb.search(type, analysis.text.slice(0, 120)).catch((error) => (watchKey(error), []));
+    const titleHits = tmdb.search(type, analysis.text.slice(0, 120)).catch((error) => (watch(error), []));
     const themeless = !analysis.theme.length && (analysis.genres.length || analysis.window || analysis.language || analysis.length);
     const exactHits = titleHits.then((hits) =>
       hits
@@ -167,7 +171,7 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
 
     // "space shows" belongs to the series row only, but "Scary Movie" is a title.
     if (analysis.only && analysis.only !== type && !((await exactHits)[0]?.vote_count >= 100)) {
-      return badTmdbKey ? done([], "error", "TMDB rejected the API key. Update it on the configure page.") : done([], "empty");
+      return badTmdbKey ? done([], "error", "TMDB rejected the API key. Update it on the configure page.") : nothing();
     }
 
     let poolPromise = null;
@@ -178,12 +182,14 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
     let title = null;
     if (!daily && !seen && !analysis.like && !analysis.length) {
       const other = type === "movie" ? "series" : "movie";
-      const [hits, otherHits] = await Promise.all([titleHits, tmdb.search(other, analysis.text.slice(0, 120)).catch(() => [])]);
+      const [hits, otherHits] = await Promise.all([titleHits, tmdb.search(other, analysis.text.slice(0, 120)).catch((error) => (watch(error), []))]);
       if (badTmdbKey) return done([], "error", "TMDB rejected the API key. Update it on the configure page.");
+      // Without TMDB no title can be checked, so the model would be paid for nothing.
+      if (lost > 1) return done([], "error", "The film database is not answering. Try again in a moment.");
       title = readTitle({ analysis, type, hits, otherHits });
       // One or two letters are not yet a search.
-      if (!title && analysis.key.length < 3) return done([], "empty");
-      if (title?.kind === "elsewhere") return done([], "empty");
+      if (!title && analysis.key.length < 3) return nothing();
+      if (title?.kind === "elsewhere") return nothing();
       if (!title && typing) {
         if (analysis.window?.fresh) pool();
         await typing.pause(endsMidWord(analysis.key, [...hits, ...otherHits]));
@@ -193,28 +199,27 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
     if (title) {
       const lookUp = async (items) => {
         const usable = items.filter((i) => releaseDate(i) && releaseDate(i) <= today && i.poster_path && (config.adult || !i.adult));
-        const { values } = await settledBy(
-          usable.map((i) => tmdb.details(type, i.id).then((details) => toMeta(details, type, config, memory))),
+        return await settledBy(
+          usable.map((i) => tmdb.details(type, i.id).then((details) => toMeta(details, type, config, memory)).catch((error) => (watch(error), null))),
           Math.min(deadline, Date.now() + 2500)
         );
-        return values;
       };
       const first = title.items[0];
       let related = [];
       if (title.kind === "title") {
         const [details, similar] = await Promise.all([
-          tmdb.details(type, first.id).catch(() => ({})),
-          tmdb.recommendations(type, first.id).catch(() => []),
+          tmdb.details(type, first.id).catch((error) => (watch(error), {})),
+          tmdb.recommendations(type, first.id).catch((error) => (watch(error), [])),
         ]);
-        const parts = details.belongs_to_collection ? await tmdb.collection(details.belongs_to_collection.id).catch(() => []) : [];
+        const parts = details.belongs_to_collection ? await tmdb.collection(details.belongs_to_collection.id).catch((error) => (watch(error), [])) : [];
         parts.sort((a, b) => releaseDate(a).localeCompare(releaseDate(b)));
         related = [...parts, ...(title.named || []), ...similar.filter((i) => (i.vote_count || 0) >= 50)];
       }
       const items = [...new Map([...title.items, ...related].map((i) => [i.id, i])).values()];
-      const metas = await lookUp(items.slice(0, Math.min(want, TITLE_RESULTS)));
+      const { values: metas, complete } = await lookUp(items.slice(0, Math.min(want, TITLE_RESULTS)));
       stats.requests = 0;
       const unique = [...new Map(metas.map((m) => [m.id, m])).values()];
-      if (unique.length) return done(unique, "ok");
+      if (unique.length) return done(unique, complete && !lost && !stopLookups.signal.aborted ? "ok" : "partial");
     }
 
     // Ground the model only where its training data may be out of date.
@@ -267,8 +272,8 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
       if (ids.some((id) => excludedIds.has(id))) return false;
       const named = ["title", "franchise", "person"].includes(header.kind);
       if (analysis.language && !named && item.original_language !== analysis.language) return false;
-      const seed = titleKey(analysis.like || header.like || "");
-      return !(seed && isSameTitle(item, seed));
+      // "the matrix but funny" is no title, but the model read which one is meant.
+      return ![analysis.like, header.like].some((like) => typeof like === "string" && titleKey(like) && isSameTitle(item, titleKey(like)));
     }
 
     const resolved = new Map();
@@ -302,7 +307,7 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
           if (entry) accepted.add(entry.meta.id);
           if (accepted.size >= want) stopModel.abort();
           return entry;
-        }).catch((error) => (watchKey(error), null))
+        }).catch((error) => (watch(error), null))
       );
     };
 
@@ -445,8 +450,10 @@ async function search({ config, type, query, daily, now, memory, typing, seen })
       const needsAction = ACCOUNT_ERRORS.has(modelError.status);
       return done(metas, metas.length && !needsAction ? "degraded" : "error", modelError.message);
     }
+    const finished = complete && !cutShort && !stopLookups.signal.aborted;
+    if (!metas.length && (lost || !finished)) return done([], "error", "That search did not finish. Try it again in a moment.");
     if (!metas.length) return done([], "empty");
-    return done(metas, complete && !cutShort ? "ok" : "partial");
+    return done(metas, finished && lost <= slots.length / 10 ? "ok" : "partial");
   } finally {
     clearTimeout(hardTimer);
     clearTimeout(modelTimer);

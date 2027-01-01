@@ -255,3 +255,35 @@ test("more results leave out what is on screen, even for a title the search know
   assert.deepEqual(names(more), ["Thief"]);
   assert.match(calls.ai.at(-1).messages[1].content, /ALREADY SHOWN: Heat \(1995\); Ronin \(1998\)/);
 });
+
+test("without TMDB nobody pays for a list that can't be checked, and nothing is remembered", async () => {
+  const films = [film("Heat", "1995-12-15")];
+  const calls = install({ films, tmdbStatus: 503, ai: "Heat|1995\n" });
+  const r = await run("bank jobs gone wrong");
+  assert.deepEqual([r.status, calls.ai.length], ["error", 0]);
+  assert.match(r.message, /not answering/);
+});
+
+test("lookups that got no answer are not 'nothing found'", async () => {
+  const world = { films: [film("Heat", "1995-12-15")], ai: "Heat|1995\n" };
+  install(world);
+  const answers = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (/movie\/\d+|search\/movie\?.*Heat/.test(String(url)) ? new Response("{}", { status: 503 }) : answers(url, init));
+  const r = await run("bank jobs gone wrong");
+  assert.deepEqual([r.metas.length, r.status], [0, "error"]);
+  install(world);
+  assert.deepEqual(names(await run("bank jobs gone wrong")), ["Heat"], "asked again, it is searched again");
+});
+
+test("the title in 'like X but ...' is left out by the model's reading of it", async () => {
+  install({ films: [film("Inception", "2010-07-16"), film("Coherence", "2013-09-19")], ai: '{"kind":"discover","like":"Inception"}\nInception|2010\nCoherence|2013\n' });
+  assert.deepEqual(names(await run("movies like inception but cheaper")), ["Coherence"]);
+});
+
+test("a search cut off by its time limit is not remembered as finding nothing", async () => {
+  install({ films: [film("Heat", "1995-12-15")], ai: "Heat|1995\n" });
+  const answers = globalThis.fetch;
+  globalThis.fetch = (url, init) => (/movie\/\d+/.test(String(url)) ? new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))) : answers(url, init));
+  const r = await run("bank jobs gone wrong", { timeout: 2 });
+  assert.deepEqual([r.metas.length, r.status], [0, "error"]);
+});

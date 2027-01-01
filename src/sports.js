@@ -157,7 +157,8 @@ async function read(league, day, { memory, now, get }) {
     // A finished game gets its clip within the hour.
     const fresh = soon ? 25_000 : today ? 5 * 60_000 : HOUR / 2;
     known.set(url, { games, until: now + fresh });
-    if (!today) memory.set(`sports1:${league.id}:${day}`, games, 1800);
+    // Past midnight in New York, last night's late games are still being played.
+    if (!today && !soon) memory.set(`sports1:${league.id}:${day}`, games, 1800);
     return games;
   } catch (error) {
     console.log(JSON.stringify({ event: "sports-source", league: league.id, message: error.message }));
@@ -179,7 +180,9 @@ export async function gamesOf({ memory, now = Date.now(), get = fetch, leagues =
   return [...games.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+/** `live` may still be on its way: the games don't wait for it. */
 export async function sportsPage({ live, memory, now = Date.now(), get }) {
-  const games = placeGames(await gamesOf({ memory, now, get }), live.channels);
+  const [found, { channels }] = await Promise.all([gamesOf({ memory, now, get }), live]);
+  const games = placeGames(found, channels);
   return { at: now, games, live: games.some((g) => g.state === "in") };
 }

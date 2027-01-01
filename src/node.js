@@ -1,6 +1,6 @@
 import { handle } from "./http.js";
 
-const MAX_BODY = 50_000;
+const MAX_BODY = 1_000_000; // a long film's dialogue comes with a question about it
 
 async function readBody(req) {
   // Vercel may already have parsed the body; elsewhere it is still a stream.

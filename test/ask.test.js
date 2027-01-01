@@ -284,3 +284,35 @@ test("a start's time is logged without saying of what", async () => {
   }
   assert.deepEqual(logged, ['{"event":"start","ms":812,"warm":true,"build":8}']);
 });
+
+test("the remote's lines are never read out, wherever the model writes them", () => {
+  const p = readPlayer(player);
+  const read = (reply) => { const { actions, text } = readReply(reply, p); return [actions.map((x) => x.a), text]; };
+  assert.deepEqual(read('Sure.\n{"do":[{"a":"pause"}]}'), [["pause"], "Sure."]);
+  assert.deepEqual(read('Sure! {"do":[{"a":"pause"}]}'), [["pause"], "Sure!"]);
+  assert.deepEqual(read('{"do":[{"a":"pause"}]}\n{"do":[{"a":"mute"}]}\nDone.'), [["pause", "mute"], "Done."]);
+  assert.deepEqual(read('{"do":[{"a":"pau'), [[], ""]);
+});
+
+test("a question is answered by the title's name while TMDB is down or silent", async (t) => {
+  const calls = world("Yes.");
+  const shared = globalThis.fetch;
+  const hold = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(hold));
+  globalThis.fetch = (input, init) => (String(input).includes("themoviedb") ? new Promise(() => {}) : shared(input, init));
+  const started = Date.now();
+  const res = await handle(new Request(`${ORIGIN}/${encryptConfig(config())}/ask/question`, { method: "POST", body: JSON.stringify({ question: "who is she?", type: "series", id: "tt14452776:2:6", name: "The Bear", season: 2, episode: 6 }) }));
+  assert.equal((await lines(res))[0].text, "Yes.");
+  assert.ok(Date.now() - started < 7000);
+  assert.match(calls.ai[0].messages[0].content, /WATCHING: The Bear, season 2, episode 6\./);
+  assert.match(calls.ai[0].messages[0].content, /SPOILERS/);
+});
+
+test("more results and changed searches stop when something asks over and over", async () => {
+  const calls = world("{}");
+  const token = encryptConfig(config());
+  const post = (name, body) => handle(new Request(`${ORIGIN}/${token}/ask/${name}`, { method: "POST", body: JSON.stringify(body) }));
+  let last;
+  for (let i = 0; i < 31; i++) last = await post("refine", { search: "funny movies", said: "older" });
+  assert.deepEqual([last.status, calls.ai.length], [429, 30]);
+});
