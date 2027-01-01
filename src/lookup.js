@@ -5,7 +5,7 @@ import { liveOf } from "./livetv.js";
 import { GENRES } from "./query.js";
 import { gamesOf } from "./sports.js";
 import { displayTitle, mediaPath, releaseDate } from "./tmdb.js";
-import { describePerson, factLines, plainCharacter } from "./watching.js";
+import { describePerson, factLines, image, plainCharacter } from "./watching.js";
 
 /**
  * What the model may look up before it answers, so that ratings, episodes,
@@ -47,7 +47,7 @@ async function titled(tmdb, { title, type, year }) {
   return null;
 }
 
-async function titleLines(input, { tmdb, memory }) {
+async function titleLines(input, { tmdb, memory, pictures }) {
   const found = await titled(tmdb, input);
   if (!found) return "No title by that name was found.";
   const isMovie = found.type === "movie";
@@ -56,6 +56,7 @@ async function titleLines(input, { tmdb, memory }) {
     factsOf({ tmdb, memory, video: { type: found.type, id: `tmdb:${found.id}` } }).catch(() => null),
   ]);
   const credits = t.credits || t.aggregate_credits || {};
+  pictures?.push({ name: displayTitle(t), url: image(t.poster_path, "w342"), of: "title" }, ...(credits.cast || []).slice(0, 30).map((p) => ({ name: p.name, url: image(p.profile_path, "w185"), of: "person" })));
   const crew = (job) => [...new Set((credits.crew || []).filter((c) => c.job === job || c.jobs?.some((j) => j.job === job)).map((c) => c.name))].slice(0, 3).join(", ");
   return [
     `${displayTitle(t)} (${releaseDate(t).slice(0, 4)}), ${isMovie ? "a film" : "a series"}${t.runtime ? `, ${t.runtime} minutes` : ""}. ${(t.genres || []).map((g) => g.name).join(", ")}.`,
@@ -94,12 +95,13 @@ async function episodeLines(input, { tmdb, seen }) {
   return `${displayTitle(show)}, ${all.length} seasons, ${episodes.length} episodes, rated by viewers on TMDB.\nBest: ${rated.slice(0, 12).map((e) => one(e, false)).join("; ")}\nWorst: ${rated.slice(12).slice(-5).reverse().map((e) => one(e, false)).join("; ")}`;
 }
 
-async function personLines({ name }, { tmdb, now }) {
+async function personLines({ name }, { tmdb, now, pictures }) {
   const query = clip(name, 100);
   const people = query ? (await tmdb.get("/search/person", { query })).results || [] : [];
   if (!people.length) return "No one by that name was found.";
   const [{ id }] = people.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
   const [who, data] = await Promise.all([describePerson(tmdb, id, { today: day(now) }), tmdb.get(`/person/${id}`, { append_to_response: "combined_credits" })]);
+  pictures?.push({ name: data.name, url: image(data.profile_path, "w185"), of: "person" });
   const all = [...(data.combined_credits?.cast || []), ...(data.combined_credits?.crew || []).filter((c) => /^(Director|Writer|Screenplay|Creator)$/.test(c.job))]
     .filter((c) => releaseDate(c) && !/\b(self|himself|herself|themselves|archive footage)\b/i.test(c.character || ""));
   const unique = [...new Map(all.map((c) => [`${c.media_type}${c.id}`, c])).values()].sort((a, b) => releaseDate(b).localeCompare(releaseDate(a)));

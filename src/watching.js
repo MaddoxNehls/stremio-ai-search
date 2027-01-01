@@ -66,7 +66,7 @@ export async function whatIsPlaying({ household, memory, now = Date.now() }) {
 
 // --- Describing a title -------------------------------------------------------
 
-const image = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
+export const image = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
 
 /**
  * TMDB credits "Bruce Wayne / Batman", and the second name is often the twist,

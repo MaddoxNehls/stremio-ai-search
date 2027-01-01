@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CONFIG, install } from "./fakes.js";
-import { buildQuestion, holdBack, modelFor } from "../src/ask.js";
+import { buildQuestion, holdBack, modelFor, pictureFor } from "../src/ask.js";
 import { blocks, browsingPrompt, checkAction, readPlayer, readReply, secondsOf } from "../src/control.js";
 import { encryptConfig } from "../src/config.js";
 import { handle } from "../src/http.js";
@@ -128,6 +128,13 @@ test("OpenRouter gets the careful model and may search the web; others keep thei
 test("what the model calls a show or a script's times may differ", () => {
   assert.equal(checkAction({ a: "show", title: "Severance", type: "tv" }, { browsing: true, build: 26 }).type, "series");
   assert.deepEqual(blocks([{ at: 10, text: "a" }, { at: 15, text: "b" }, { at: 18, text: "c" }]), [{ at: 10, text: "a / b" }, { at: 18, text: "c" }]);
+});
+
+test("an answer shows the face or poster of what it names first", () => {
+  const pictures = [{ name: "Adam Scott", url: "a", of: "person" }, { name: "Britt Lower", url: "b", of: "person" }, { name: "Nobody", url: null, of: "person" }, { name: "Up", url: "u", of: "title" }];
+  assert.deepEqual(pictureFor("That's Britt Lower, who is Helly. Adam Scott is Mark.", pictures), { picture: "b", pictureOf: "person" });
+  assert.deepEqual(pictureFor("It was filmed in New Jersey. Adam Scott loved it.", pictures), {});
+  assert.deepEqual(pictureFor("Adam Scottson did it.", pictures), {});
 });
 
 test("an account that may not search the web still gets an answer", async () => {

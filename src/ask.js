@@ -206,6 +206,16 @@ export function answer({ config, messages, signal, onDone, remote }) {
   });
 }
 
+/** The face or poster of whoever or whatever the answer's first sentence names first. */
+export function pictureFor(text, pictures = []) {
+  const first = /^[\s\S]{12,}?[.!?](?=\s|$)/.exec(text)?.[0] || text;
+  const plain = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const [named] = pictures.filter((p) => p.url && p.name?.length > 2)
+    .map((p) => ({ p, at: first.search(new RegExp(`(?<![\\p{L}\\d])${plain(p.name)}(?![\\p{L}\\d])`, "u")) }))
+    .filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at || b.p.name.length - a.p.name.length);
+  return named ? { picture: named.p.url, pictureOf: named.p.of } : {};
+}
+
 /** Sends what the TV has to do and say. Resolves with the names of the actions, for the log. */
 async function carryOut({ reply, remote, ai, signal, send, onUsage }) {
   const { actions, asked, text: words } = readReply(reply, remote.player);
@@ -222,7 +232,7 @@ async function carryOut({ reply, remote, ai, signal, send, onUsage }) {
     else lost = true;
   }
   if (ready.length) send({ do: ready });
-  if (text) send({ text });
+  if (text) send({ text, ...pictureFor(text, remote.look?.pictures) });
   else if (lost) send({ text: "I couldn't find that part in this one." });
   else if (!ready.length && asked) send({ text: remote.player.browsing ? "I can't do that here." : "I can't do that with this video." });
   return actions.map((action) => action.a).join(",") || undefined;

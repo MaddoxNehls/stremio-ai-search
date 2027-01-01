@@ -327,6 +327,8 @@ async function askQuestion(request, { config, tmdb, memory }) {
   const find = player && !browsing && !recap ? clip(input.find, 200) : "";
   const look = {
     tmdb, memory, zone: clip(input.zone, 60),
+    // Faces and posters that an answer may show, from what is known and what gets looked up.
+    pictures: (known?.cast || []).map(({ name, photo }) => ({ name, url: photo, of: "person" })),
     // Of this show, nothing later than what plays may be told.
     seen: browsing || !known || known.type !== "series" ? null : { tmdbId: known.tmdbId, season: known.season, episode: known.episode },
     trailerOf: async (tmdbId) => (await extrasOf({ tmdb, tmdbId, type: "movie", memory })).trailers[0],
