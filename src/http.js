@@ -164,7 +164,7 @@ const asks = {
       return { films: await comingSoon({ tmdb, memory, trailerOf }) };
     }
     if (which === "shelves") return { shelves: shelvesOf(params.get("kind")) };
-    if (which === "shelf") return { films: await shelf({ kind: params.get("kind"), id: params.get("id"), memory }) };
+    if (which === "shelf") return { films: await shelf({ kind: params.get("kind"), id: params.get("id"), tmdb, memory }) };
     return { films: [] };
   },
 
@@ -238,7 +238,7 @@ function dialogueFrom(value, max) {
 }
 
 const SCORES_MS = 1200; // after the title is known
-const MAX_FACTS = 7000;
+const MAX_FACTS = 8000;
 /** A small JPEG from the app's own seek bar pictures. */
 const STILL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]{100,260000}={0,2}$/;
 
@@ -313,6 +313,7 @@ async function askQuestion(request, { config, tmdb, memory }) {
     truth: browsing && input.truth === true && !!watching,
     facts: plainFacts(input.facts), scores, still,
     watched: typeof input.watched === "string" ? input.watched.replace(/"{3,}/g, '"').slice(0, MAX_WATCHED) : "",
+    library: plainFacts(input.library),
     about: clip(input.about, 100), position, recap, tv: input.tv === true, player, browsing,
     dialogue: dialogueFrom(said, recap ? MAX_LINES : RECENT_LINES), today: new Date().toISOString().slice(0, 10),
   });
@@ -324,7 +325,13 @@ async function askQuestion(request, { config, tmdb, memory }) {
   const title = watching ? `${watching.title}${watching.year ? ` (${watching.year})` : ""}${watching.season !== undefined ? `, season ${watching.season}, episode ${watching.episode}` : ""}` : clip(input.name, 200) || "unknown";
   // A scene asked for before it played is only looked for, without asking first what they want.
   const find = player && !browsing && !recap ? clip(input.find, 200) : "";
-  const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body, find } : undefined;
+  const look = {
+    tmdb, memory, zone: clip(input.zone, 60),
+    // Of this show, nothing later than what plays may be told.
+    seen: browsing || !known || known.type !== "series" ? null : { tmdbId: known.tmdbId, season: known.season, episode: known.episode },
+    trailerOf: async (tmdbId) => (await extrasOf({ tmdb, tmdbId, type: "movie", memory })).trailers[0],
+  };
+  const remote = player && !recap ? { player, script, question, title, position: at, body: config.ai.body, find, look } : undefined;
   return new Response(answer({ config, messages, signal: request.signal, onDone, remote }), {
     headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no", "Referrer-Policy": "no-referrer" },
   });

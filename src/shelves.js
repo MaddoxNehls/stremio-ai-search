@@ -1,4 +1,4 @@
-import { JUSTWATCH, WAIT_MS, kept } from "./charts.js";
+import { JUSTWATCH, WAIT_MS, kept, withPosters } from "./charts.js";
 
 /**
  * Rows of Discover beside the charts: good titles one doesn't see everywhere.
@@ -79,15 +79,15 @@ function shuffled(list, seed) {
   return [...list].sort((a, b) => rank(a.id) - rank(b.id));
 }
 
-const QUERY = `query($filter:TitleFilter,$first:Int!){popularTitles(country:US,first:$first,sortBy:POPULAR,filter:$filter){edges{node{content(country:US,language:"en"){title originalReleaseYear externalIds{imdbId}}}}}}`;
+const QUERY = `query($filter:TitleFilter,$first:Int!){popularTitles(country:US,first:$first,sortBy:POPULAR,filter:$filter){edges{node{content(country:US,language:"en"){title originalReleaseYear externalIds{imdbId tmdbId}}}}}}`;
 
 /** One row's titles for today. */
-export async function shelf({ kind, id, memory, now = Date.now(), get = fetch }) {
+export async function shelf({ kind, id, tmdb, memory, now = Date.now(), get = fetch }) {
   const { daily, turns } = SHELVES[kind] || {};
   const found = daily && (Object.hasOwn(daily, id) ? daily[id] : Object.hasOwn(turns, id) ? turns[id] : null);
   if (!found) return [];
   const day = dayOf(now);
-  const all = await kept(memory, `shelf1:${kind}:${id}:${day}`, 12 * 3600, async () => {
+  const all = await kept(memory, `shelf2:${kind}:${id}:${day}`, 12 * 3600, async () => {
     const res = await get(JUSTWATCH, {
       method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0" },
       body: JSON.stringify({ query: QUERY, variables: { filter: found.filter(yearOf(now)), first: FOUND } }), signal: AbortSignal.timeout(WAIT_MS),
@@ -96,8 +96,8 @@ export async function shelf({ kind, id, memory, now = Date.now(), get = fetch })
     return ((await res.json()).data?.popularTitles?.edges || []).flatMap(({ node }) => {
       const { title, originalReleaseYear, externalIds } = node?.content || {};
       const imdb = externalIds?.imdbId || "";
-      return title && /^tt\d+$/.test(imdb) ? [{ id: imdb, type: kind, name: title, year: String(originalReleaseYear || "") }] : [];
+      return title && /^tt\d+$/.test(imdb) ? [{ id: imdb, type: kind, name: title, year: String(originalReleaseYear || ""), tmdbId: externalIds.tmdbId }] : [];
     });
   });
-  return shuffled(all, day).slice(0, SHOWN);
+  return withPosters(tmdb, kind, shuffled(all, day).slice(0, SHOWN));
 }

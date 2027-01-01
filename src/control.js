@@ -126,21 +126,26 @@ Actions:
 
 /** Said to the TV app outside the player, with its talk button. */
 const BROWSING = `
-YOU ALSO HOLD THE REMOTE. Nothing is playing: they are looking for something to watch, on any page of the TV app. When they want something done instead of answered, do it: write one line of JSON and nothing else, {"do":[action]}. A question about a title or a person is never an action.
+YOU ALSO HOLD THE REMOTE. Nothing is playing: they are on some page of the TV app. When they want something done instead of answered, do it: write one line of JSON and nothing else, {"do":[action]}. A question is never an action: they want the answer in words, such as "what is the best episode of The Office", "how does it end", "what's that movie where he grows potatoes on Mars", "who is the richest actor" or "is anything good on tonight". Search only when they want titles in front of them to pick from.
 Actions:
 {"a":"play","title":"exact title","year":2010,"type":"movie"} starts it. For a show use "type":"series", and add "season" and "episode" only if they name or describe an episode; work out the numbers yourself. Only for one title they clearly mean.
 {"a":"show","title":"exact title","year":2010,"type":"movie"} opens its page, for "show me", "open", "pull up", or when they describe one title without saying to play it, or say nothing but a title, even one that sounds like a question ("What We Do in the Shadows"). When several films share that name, use "open" with the name instead of asking which.
-{"a":"open","text":"..."} searches the library: for any wish for several titles or a recommendation, such as "what should we watch tonight". Write a full description in "text", such as "tense heist films from the 2000s", with real titles in place of "this one". It is a search, so when they leave it open, choose something specific yourself, such as "gripping, widely loved films of the last ten years", never "recommendations for tonight".
+{"a":"open","text":"..."} searches the library: for any wish for several titles or a recommendation, such as "what should we watch tonight". Write a full description in "text", such as "tense heist films from the 2000s", with real titles in place of "this one". It is a search, so when they leave it open, choose something specific yourself, such as "gripping, widely loved films of the last ten years", fitting what they love, never "recommendations for tonight" or a list of their favorites.
 {"a":"go","to":"home"} opens a page: home, discover, favourites, live, history or settings.`;
 const TELL = `{"a":"tell","title":"exact title","year":2026,"type":"movie"} tells them once a good copy of a film is out, for "let me know when it's out" or "tell me when I can watch it at home". Films only.`;
 
 const SCENE = `When they want a certain scene of a title ("play the docking scene in Interstellar", "the part where..."), use "play" with "moment":"..." added: that scene described as fully as you can, with names. For a show, add the season and episode it is in.
 "go" also knows sports: the page with games on now and next.`;
 
+/** The app from build 23 on turns to a channel and to two more pages. */
+const MORE = (player) => (player?.build >= 23 ? `
+{"a":"tune","to":"ESPN"} turns on a channel of their live TV, or the channel with a game: "to":"Trail Blazers game". Look up "live" or "sports" first if it isn't sure what has it.${player.browsing ? `
+"go" also knows wall, a screen full of posters to browse, and year, their year in films.` : ""}` : "");
+
 /** Apps before build 7 know no `tell`, and before build 8 no scenes or sports page. */
 export const browsingPrompt = (player) => {
   const build = player?.build;
-  return [BROWSING, build >= 7 && TELL, build >= 8 && SCENE, player && libraryPrompt(player, false)].filter(Boolean).join("\n");
+  return [BROWSING, build >= 7 && TELL, build >= 8 && SCENE, player && libraryPrompt(player, false), MORE(player)].filter(Boolean).join("\n");
 };
 
 const PLACES = ["home", "discover", "favourites", "live", "history", "settings"];
@@ -148,7 +153,8 @@ const PLACES = ["home", "discover", "favourites", "live", "history", "settings"]
 function checkBrowsing(input, build) {
   const a = input && typeof input === "object" ? input.a : null;
   if (a === "open") return clip(input.text, 150) ? { a, text: clip(input.text, 150) } : null;
-  if (a === "go") return PLACES.includes(input.to) || (input.to === "sports" && build >= 8) ? { a, to: input.to } : null;
+  if (a === "tune") return build >= 23 && clip(input.to, 80) ? { a, to: clip(input.to, 80) } : null;
+  if (a === "go") return PLACES.includes(input.to) || (build >= 23 && /^(wall|year)$/.test(input.to)) || (input.to === "sports" && build >= 8) ? { a, to: input.to } : null;
   if (a !== "play" && a !== "show" && a !== "tell") return null;
   const title = clip(input.title, 150);
   if (a === "tell" && (input.type === "series" || !(build >= 7))) return null;
@@ -181,7 +187,7 @@ export function describePlayer(player, position) {
   facts.push(p.subtitles.length ? `Subtitles${p.subtitles.some((s) => s.on) ? "" : " (off)"}: ${list(p.subtitles)}.` : "There are no subtitles.");
   if (p.chapters.length > 1) facts.push(`Chapters: ${p.chapters.map((c) => `${clock(c.at)} ${c.title}`.trim()).join("; ")}.`);
   if (p.sleep) facts.push(`Sleep timer: ${p.sleep}.`);
-  return `${extra.join("\n")}${libraryPrompt(p, true)}\nPLAYER: ${facts.join(" ")}`;
+  return `${extra.join("\n")}${libraryPrompt(p, true)}${MORE(p)}\nPLAYER: ${facts.join(" ")}`;
 }
 
 const within = (value, low, high) => (finite(value) === null ? null : Math.min(high, Math.max(low, value)));
@@ -193,7 +199,7 @@ export function checkAction(input, player) {
   if (player.browsing) return checkBrowsing(input, player.build);
   const a = input && typeof input === "object" ? input.a : null;
   // Another title or page, for an app that can leave the player for it.
-  if (canChange(player) && (["show", "go", "tell"].includes(a) || (a === "play" && input.title))) {
+  if (canChange(player) && (["show", "go", "tell", "tune"].includes(a) || (a === "play" && input.title))) {
     const next = checkBrowsing(input, player.build);
     return next && { a: "leave", for: next };
   }

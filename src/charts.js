@@ -14,10 +14,27 @@ const dayAt = (at) => new Date(at).toISOString().slice(0, 10);
 export const kept = async (memory, key, seconds, find) => {
   const known = await memory.get(key, 600);
   if (known) return known;
-  const found = await find();
-  if (found.length) memory.set(key, found, seconds);
-  return found;
+  const last = /:\d{4}-\d\d-\d\d$/.test(key) && `last:${key.slice(0, -11)}`;
+  const renew = async () => {
+    const found = await find();
+    if (found.length) {
+      memory.set(key, found, seconds);
+      if (last) memory.set(last, found, 7 * 86_400);
+    }
+    return found;
+  };
+  // The first to ask on a new day gets the last list at once, and the new one is made behind it.
+  const old = last && memory.later && (await memory.get(last, 600));
+  if (!old) return renew();
+  memory.later(renew().catch(() => {}));
+  return old;
 };
+
+const posterOf = (item) => (item?.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : "");
+
+/** Each with the poster it shows where the viewer's own server has no answer. */
+export const withPosters = (tmdb, type, list) =>
+  Promise.all(list.map(async ({ tmdbId, ...title }) => ({ ...title, poster: (tmdbId && posterOf(await tmdb.details(type, tmdbId).catch(() => null))) || "" })));
 
 export const CHART = (kind) => `query{streamingCharts(country:US,first:14,filter:{objectType:${kind},category:DAILY_POPULARITY_SAME_CONTENT_TYPE}){edges{streamingChartInfo{rank}node{content(country:US,language:"en"){title originalReleaseYear externalIds{imdbId tmdbId}}}}}}`;
 
@@ -31,22 +48,22 @@ async function chart({ tmdb, type, get }) {
   const found = await Promise.all(edges.map(async ({ node }) => {
     const { title, originalReleaseYear, externalIds } = node?.content || {};
     const id = externalIds?.imdbId || (externalIds?.tmdbId && (await tmdb.details(type, externalIds.tmdbId).catch(() => null))?.imdb_id);
-    return title && /^tt\d+$/.test(id || "") ? { id, type, name: title, year: String(originalReleaseYear || "") } : null;
+    return title && /^tt\d+$/.test(id || "") ? { id, type, name: title, year: String(originalReleaseYear || ""), tmdbId: externalIds.tmdbId } : null;
   }));
-  return found.filter(Boolean).slice(0, 10);
+  return withPosters(tmdb, type, found.filter(Boolean).slice(0, 10));
 }
 
 /** Today's ten, for both kinds. One that doesn't answer is left empty. */
 export async function topTen({ tmdb, memory, now = Date.now(), get = fetch }) {
   const [movies, series] = await Promise.all(["movie", "series"].map((type) =>
-    kept(memory, `top10:${type}:${dayAt(now - 10 * 3_600_000)}`, 6 * HOUR, () => chart({ tmdb, type, get })).catch((error) => {
+    kept(memory, `top10b:${type}:${dayAt(now - 10 * 3_600_000)}`, 6 * HOUR, () => chart({ tmdb, type, get })).catch((error) => {
       console.log(JSON.stringify({ event: "chart-failed", type, message: error.message }));
       return [];
     })));
   return { movies, series };
 }
 
-const named = (item, extra) => ({ id: item.imdb_id, type: "movie", name: displayTitle(item), year: releaseDate(item).slice(0, 4), poster: item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : "", ...extra });
+const named = (item, extra) => ({ id: item.imdb_id, type: "movie", name: displayTitle(item), year: releaseDate(item).slice(0, 4), poster: posterOf(item), ...extra });
 
 /** Details for each with an IMDb number, in the order given. */
 async function withNumbers(tmdb, list, extra = () => ({})) {

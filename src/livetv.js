@@ -11,7 +11,6 @@ const GUIDES = "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master";
 export const SOURCES = [
   { name: "samsung", list: `${LISTS}/samsungtvplus_us.m3u`, guide: `${GUIDES}/SamsungTVPlus/us.xml.gz` },
   { name: "pluto", list: `${LISTS}/plutotv_us.m3u`, guide: `${GUIDES}/PlutoTV/us.xml.gz` },
-  { name: "tubi", list: `${LISTS}/tubi_all.m3u`, guide: `${LISTS}/tubi_epg.xml` },
   { name: "roku", list: `${LISTS}/roku_all.m3u`, guide: `${GUIDES}/Roku/all.xml.gz` },
 ];
 const CABLE_LIST = "https://raw.githubusercontent.com/yowmamasita/usa-tv-next/main/catalog/tv/all.json";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sortExtras } from "../src/extras.js";
-import { comingSoon, newAtHome, seriesOf, topTen } from "../src/charts.js";
+import { comingSoon, kept, newAtHome, seriesOf, topTen } from "../src/charts.js";
 import { shelf, shelvesOf } from "../src/shelves.js";
 import { gamesOf, glow, LEAGUES, placeGames, readGames, sportsPage } from "../src/sports.js";
 
@@ -95,6 +95,7 @@ test("lists hold only titles with an IMDb number", async () => {
   const get = async (_url, { body }) => (/SHOW/.test(body) ? new Response("", { status: 500 }) : new Response(JSON.stringify({ data: { streamingCharts: { edges: [{ node: { content: { title: "A", originalReleaseYear: 2026, externalIds: { imdbId: "tt1", tmdbId: "1" } } } }, { node: { content: { title: "B", externalIds: { tmdbId: "7" } } } }] } } })));
   const top = await topTen({ tmdb, memory: none, now, get });
   assert.deepEqual([top.movies.map((m) => m.id), top.series], [["tt1", "tt000007"], []]);
+  assert.match(top.movies[0].poster, /^https:\/\/image\.tmdb\.org\/.*\/p\.jpg$/);
 });
 
 test("the reel holds only films still to come that have a trailer, the next one first", async () => {
@@ -151,4 +152,16 @@ test("the games don't wait for Live TV, and show without it", async () => {
   const live = new Promise((resolve) => setTimeout(() => resolve({ channels: asked ? [{ id: "e", name: "ESPN" }] : [] }), 20));
   const page = await sportsPage({ memory: none, now: at, live, get: (url) => ((asked = true), get(url)) });
   assert.equal(page.games.find((g) => g.league === "nba").channel.name, "ESPN");
+});
+
+test("a new day's first visitor gets yesterday's list at once, and the next one today's", async () => {
+  const store = new Map();
+  const work = [];
+  const memory = { get: async (key) => store.get(key), set: (key, value) => store.set(key, value), later: (w) => work.push(w) };
+  let n = 0;
+  const ask = (day) => kept(memory, `x:${day}`, 60, async () => [++n]);
+  assert.deepEqual(await ask("2027-01-01"), [1]);
+  assert.deepEqual(await ask("2027-01-02"), [1]);
+  await Promise.all(work);
+  assert.deepEqual(await ask("2027-01-02"), [2]);
 });

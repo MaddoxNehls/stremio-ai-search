@@ -164,7 +164,7 @@ test("a question from the TV carries the minute and what was just said", async (
   assert.match(short, /61 minutes into it/);
   assert.match(short, /\nLine 1999\n/);
   assert.doesNotMatch(short, /\nLine 0\n/);
-  assert.match(short, /at most 45 words/);
+  assert.match(short, /10 to 40 words/);
   const recap = await ask({ dialogue: said, recap: true });
   assert.match(recap, /\nLine 0\n/);
   assert.match(recap, /caught up/);

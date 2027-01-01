@@ -1,4 +1,4 @@
-export const VERSION = "2.8.0";
+export const VERSION = "2.9.0";
 
 const SEARCH = [
   { type: "movie", id: "ai.search", name: "AI Search", extra: [{ name: "search", isRequired: true }] },
