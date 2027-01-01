@@ -128,9 +128,11 @@ test("an account that may not search the web still gets an answer", async () => 
     return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Yes." } }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
   };
   const token = encryptConfig({ ...config(), ai: { ...CONFIG.ai, baseUrl: "https://openrouter.ai/api/v1" } });
-  const res = await handle(new Request(`${ORIGIN}/${token}/ask/question`, { method: "POST", body: JSON.stringify({ question: "hm?" }) }));
+  const res = await handle(new Request(`${ORIGIN}/${token}/ask/question`, { method: "POST", body: JSON.stringify({ question: "hm?", still: `data:image/jpeg;base64,${"A".repeat(200)}` }) }));
   assert.equal((await lines(res))[0].text, "Yes.");
+  assert.match(bodies[0].messages.at(-1).content[1].image_url.url, /^data:image/);
   assert.equal(bodies.at(-1).tools, undefined);
+  assert.equal(bodies.at(-1).messages.at(-1).content, "hm?"); // the still may have been the trouble
 });
 
 test("a TV gets its link with a code typed on the phone, once per code", async () => {

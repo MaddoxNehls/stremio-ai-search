@@ -107,6 +107,9 @@ export function modelFor(ai) {
   return { ...base, sees: true, model: OPENROUTER_MODELS[0], fallbackModel: OPENROUTER_MODELS[1], body: { ...ai.body, tools: [search], max_tool_calls: 2 } };
 }
 
+const wordsOnly = (message) =>
+  Array.isArray(message.content) ? { ...message, content: message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n") } : message;
+
 /**
  * Streams the answer as lines of JSON: { text } many times, then { done } or { error }.
  * With `remote`, the reply is read whole first, as it may be actions for the TV: { do: [...] }.
@@ -131,9 +134,9 @@ export function answer({ config, messages, signal, onDone, remote }) {
         let reply = "";
         let cost = 0;
         const onUsage = (usage) => (cost += Number(usage?.cost) || 0);
-        const write = (options) => streamLines({
+        const write = (options, asked = messages) => streamLines({
           ai: options,
-          messages,
+          messages: asked,
           signal: until,
           patienceMs: PATIENCE_MS,
           onLine: () => {},
@@ -143,9 +146,9 @@ export function answer({ config, messages, signal, onDone, remote }) {
         });
         if (remote?.find) reply = JSON.stringify({ do: [{ a: "find", what: remote.find }] });
         const info = remote?.find ? { scene: true } : await write(ai).catch((error) => {
-          // Without web search an answer is still likely, so its absence is no reason to fail.
+          // Without web search and the still an answer is likely yet, so their absence is no reason to fail.
           if (begun || until.aborted || !ai.body?.tools || ![400, 404, 422].includes(error.status)) throw error;
-          return write({ ...ai, body: config.ai.body });
+          return write({ ...ai, body: config.ai.body }, messages.map(wordsOnly));
         });
         const did = remote ? await carryOut({ reply, remote, ai, signal: until, send, onUsage }) : undefined;
         send({ done: true, sources: [...sources].map(([url, title]) => ({ url, title })) });
