@@ -1,4 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
+import { ALIASES, NETWORKS } from "./networks.js";
 import { CABLE, LINEUP, OWN } from "./lineup.js";
 
 /**
@@ -175,7 +176,7 @@ export async function readSources(now, get = download) {
   const [cable, ...read] = await Promise.all([
     careful("cable", async () => {
       const [list, text] = await Promise.all([get(CABLE_LIST).then(JSON.parse), get(CABLE_GUIDE)]);
-      const ids = new Set([...LINEUP.flatMap(([group]) => cableOf(group).map(([, id]) => id)), ...OWN.map((o) => o.guide)]);
+      const ids = new Set([...LINEUP.flatMap(([group]) => cableOf(group).map(([, id]) => id)), ...OWN.map((o) => o.guide), ...NETWORKS.map((n) => n.guide)]);
       return { channels: list.metas, guide: readGuide(text, ids, from, to) };
     }),
     ...SOURCES.map(({ name, list, guide }) => careful(name, async () => {
@@ -191,9 +192,27 @@ export async function readSources(now, get = download) {
 const ENOUGH = 60;
 
 export async function buildLive({ now = Date.now(), get } = {}) {
-  const channels = choose({ ...(await readSources(now, get)), now });
+  const data = await readSources(now, get);
+  const channels = choose({ ...data, now });
   if (channels.length < ENOUGH) throw new Error(`Only ${channels.length} channels`);
-  return { at: now, channels };
+  return { at: now, channels, networks: networkGuide(data.cable?.guide, channels, now) };
+}
+
+/** Separate from the ordinary list: no provider credentials or URLs cross servers. */
+export function networkGuide(guide, channels, now) {
+  if (!guide) return [];
+  const seen = new Set(channels.map((c) => keyOf(c.name)));
+  const extra = [];
+  const add = (name, group, number, id, aliases = []) => {
+    const programmes = guide.get(id) || [];
+    if (seen.has(keyOf(name)) || !onNow(programmes, now)) return;
+    seen.add(keyOf(name));
+    extra.push({ id: "livetv:network-" + keyOf(name), name, number, group, aliases, programmes });
+  };
+  NETWORKS.forEach((n) => add(n.name, n.group, n.number, n.guide, n.aliases));
+  // A missing cable provider needn't hide a network the household gets elsewhere.
+  LINEUP.forEach(([group], i) => cableOf(group).forEach(([name, id], j) => add(name, group, 4000 + i * 100 + j, id)));
+  return extra;
 }
 
 // --- The add-on ----------------------------------------------------------------
@@ -236,7 +255,7 @@ function build(memory) {
   triedAt = started;
   building ??= buildLive().then((live) => {
     held = live;
-    GROUPS.forEach((group, i) => memory.set(partKey(i), pack({ at: live.at, channels: live.channels.filter((c) => c.group === group) }), KEEP_SECONDS));
+    GROUPS.forEach((group, i) => memory.set(partKey(i), pack({ at: live.at, channels: live.channels.filter((c) => c.group === group), networks: live.networks.filter((c) => c.group === group) }), KEEP_SECONDS));
     console.log(JSON.stringify({ event: "livetv", channels: live.channels.length, cable: live.channels.filter((c) => !c.urls).length, ms: Date.now() - started }));
     return live;
   }).finally(() => (building = undefined));
@@ -247,7 +266,7 @@ async function stored(memory) {
   const parts = await Promise.all(GROUPS.map((_, i) => memory.get(partKey(i), 2000)));
   if (parts.some((part) => !part)) return null;
   const read = parts.map(unpack);
-  return { at: Math.min(...read.map((part) => part.at)), channels: read.flatMap((part) => part.channels) };
+  return { at: Math.min(...read.map((part) => part.at)), channels: read.flatMap((part) => part.channels), networks: read.flatMap((part) => part.networks || []) };
 }
 
 /** Every channel as last built. An old list still answers at once, and is made again behind it. */
@@ -299,7 +318,15 @@ export function liveCatalog(live, params, origin) {
   const ids = params.get("ids");
   const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") ? Date.parse(params.get("date")) : NaN;
   const words = (params.get("search") || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (ids === "orson-networks") {
+    // Compact, opt-in name index. Only the local server knows which feeds exist.
+    return { metas: [...list, ...(live.networks || [])].map((c) => ({
+      id: c.id, type: "tv", name: c.name, genres: [c.group], channelNumber: c.number,
+      aliases: [...(ALIASES[c.name] || []), ...(c.aliases || [])],
+    })) };
+  }
   if (ids) {
+    list = [...list, ...(live.networks || [])];
     const wanted = new Set(ids.split(","));
     list = list.filter((c) => wanted.has(c.id));
   } else {
@@ -315,7 +342,7 @@ export function liveCatalog(live, params, origin) {
 const channelIn = (live, id) => live.channels.find((c) => id === c.id || id.startsWith(`${c.id}:`));
 
 export function liveMeta(live, id, origin) {
-  const c = channelIn(live, id);
+  const c = channelIn(live, id) || live.networks?.find((n) => n.id === id);
   return { meta: c ? { ...preview(c, origin), description: c.group, videos: videos(c, 0, Infinity) } : null };
 }
 

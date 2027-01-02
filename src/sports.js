@@ -30,6 +30,7 @@ export const LEAGUES = [
 
 /** What the feed calls a channel -> what Live TV calls it. */
 const CHANNELS = {
+  cbssn: "CBS Sports Network", accn: "ACC Network", espnu: "ESPNU", cbs: "CBS", nbc: "NBC",
   espn: "ESPN", espn2: "ESPN 2", espnews: "ESPNews", abc: "ABC", fox: "FOX", fs1: "FS1", fs2: "FS2",
   nflnet: "NFL Network", nflnetwork: "NFL Network", nfln: "NFL Network", nbatv: "NBA TV", nhlnet: "NHL Network", nhln: "NHL Network", nhlnetwork: "NHL Network",
   mlbn: "MLB Network", mlbnet: "MLB Network", mlbnetwork: "MLB Network", tnt: "TNT", tbs: "TBS", trutv: "TruTV", usa: "USA Network", usanet: "USA Network", usanetwork: "USA Network",
@@ -104,9 +105,13 @@ export function readGames(league, data) {
     const [home, away] = [sideOf(homeOne), sideOf(awayOne)];
     if (!home || !away) return [];
     const [hs, as] = [Number(homeOne.score), Number(awayOne.score)];
+    // A Sunday regional window may be listed as local even for the national
+    // network. Keep its name as a possibility, never as proof of a matchup.
+    const regional = (name) => league.id === "nfl" && /^(?:FOX|CBS)$/i.test(name || "");
     const names = [...new Set([
-      ...(c.geoBroadcasts || []).filter((b) => b.market?.type === "National" || /^yes/i.test(b.media?.shortName || "")).map((b) => b.media?.shortName),
+      ...(c.geoBroadcasts || []).filter((b) => b.market?.type === "National" || regional(b.media?.shortName) || /^yes/i.test(b.media?.shortName || "")).map((b) => b.media?.shortName),
       ...(c.broadcasts || []).filter((b) => b.market === "national" || b.market?.type === "National").flatMap((b) => b.names || []),
+      ...(c.broadcasts || []).flatMap((b) => (b.names || []).filter(regional)),
     ].filter(Boolean))];
     const [near, from] = league.close || [];
     const scored = league.id !== "ufc" && state !== "pre" && Number.isFinite(hs) && Number.isFinite(as);
@@ -124,6 +129,8 @@ export function readGames(league, data) {
 export function placeGames(games, channels) {
   const byKey = new Map(channels.map((c) => [keyOf(c.name), c]));
   const placed = games.map((game) => {
+    const networks = [...new Set(game.on.map((name) => CHANNELS[keyOf(name)] || name))];
+    game = { ...game, networks };
     for (const name of game.on) {
       const c = byKey.get(keyOf(CHANNELS[keyOf(name)] || name));
       if (c) return { ...game, channel: { id: c.id, name: c.name } };

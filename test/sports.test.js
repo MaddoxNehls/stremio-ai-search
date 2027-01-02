@@ -165,3 +165,16 @@ test("a new day's first visitor gets yesterday's list at once, and the next one 
   await Promise.all(work);
   assert.deepEqual(await ask("2027-01-02"), [2]);
 });
+
+test("regional Sunday networks remain tentative, and local affiliates stay out", () => {
+  const events = [event(1, "Bills", "Dolphins"), event(2, "Saints", "Falcons")];
+  for (const e of events) e.competitions[0].geoBroadcasts = [
+    {market:{type:"Regional"}, media:{shortName:"CBS"}},
+    {market:{type:"Home"}, media:{shortName:"WABC New York"}}
+  ];
+  const slate = readGames(league("nfl"), {events});
+  assert.deepEqual(slate.map(g=>g.on), [["CBS"],["CBS"]]);
+  assert.ok(placeGames(slate, [{name:"CBS",id:"c"}]).every(g=>g.maybe));
+  assert.ok(placeGames(slate, []).every(g=>!g.channel && g.networks[0]==="CBS"));
+  assert.deepEqual(placeGames([{on:["CBSSN"]}], [])[0].networks,["CBS Sports Network"]);
+});

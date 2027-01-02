@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { choose, liveAddress, liveCatalog, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
+import { networkGuide, choose, liveAddress, liveCatalog, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
 
 const BASE = "https://x/live/all";
 const now = Date.UTC(2026, 11, 31, 1, 30);
@@ -87,4 +87,28 @@ test("who plays is read from the description when the guide only names the leagu
     "Our analysts face the week.": "",
   };
   for (const [about, game] of Object.entries(told)) assert.equal(playing(about), game, about);
+});
+
+test("candidate networks are opt-in, guide-backed and keep the ordinary list intact", () => {
+  const guide = readGuide(on("ACC.Network.us2", "College Football") + on("AMC.HD.us2", "Off air"), new Set(["ACC.Network.us2","AMC.HD.us2"]), now - 36e5, now + 36e5);
+  const networks = networkGuide(guide, live.channels, now);
+  assert.deepEqual(networks.map(c => c.name), ["ACC Network"]);
+  const full = { ...live, networks };
+  assert.deepEqual(liveCatalog(full, new URLSearchParams()), liveCatalog(live, new URLSearchParams()));
+  const index = liveCatalog(full, new URLSearchParams("ids=orson-networks")).metas;
+  assert.equal(index.at(-1).channelNumber, 2001);
+  assert.ok(index.every(c => !c.urls && !c.programmes));
+  const id = networks[0].id;
+  assert.equal(liveMeta(full, id).meta.name, "ACC Network");
+  const scheduled = liveCatalog(full, new URLSearchParams({ids:id, date:"2026-12-31"})).metasDetailed;
+  assert.equal(scheduled[0].videos[0].title, "College Football");
+  assert.deepEqual(liveStreams(full, id, BASE).streams, []);
+  assert.deepEqual(networkGuide(guide, networks, now), []);
+});
+
+test("guide candidates keep distinct permanent numbers and only existing groups", async () => {
+  const { NETWORKS } = await import("../src/networks.js");
+  const { GROUPS } = await import("../src/livetv.js");
+  assert.equal(new Set(NETWORKS.map(n => n.number)).size, NETWORKS.length);
+  assert.ok(NETWORKS.every(n => GROUPS.includes(n.group) && n.number >= 2000));
 });
