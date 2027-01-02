@@ -8,10 +8,16 @@ import { CABLE, LINEUP, OWN } from "./lineup.js";
  */
 const LISTS = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists";
 const GUIDES = "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master";
+const XUMO = "https://raw.githubusercontent.com/BuddyChewChew/xumo-playlist-generator/main/playlists";
+const TUBI = "https://raw.githubusercontent.com/BuddyChewChew/Tubi/main";
 export const SOURCES = [
   { name: "samsung", list: `${LISTS}/samsungtvplus_us.m3u`, guide: `${GUIDES}/SamsungTVPlus/us.xml.gz` },
   { name: "pluto", list: `${LISTS}/plutotv_us.m3u`, guide: `${GUIDES}/PlutoTV/us.xml.gz` },
   { name: "roku", list: `${LISTS}/roku_all.m3u`, guide: `${GUIDES}/Roku/all.xml.gz` },
+  { name: "xumo", list: `${XUMO}/xumo_playlist.m3u`, guide: `${XUMO}/xumo_epg.xml.gz` },
+  { name: "tubi", list: `${TUBI}/tubi_playlist.m3u`, guide: `${TUBI}/tubi_epg.xml` },
+  // Last, as its logos are wide and the others' square.
+  { name: "plex", list: `${LISTS}/plex_us.m3u`, guide: `${GUIDES}/Plex/us.xml.gz` },
 ];
 const CABLE_LIST = "https://raw.githubusercontent.com/yowmamasita/usa-tv-next/main/catalog/tv/all.json";
 const CABLE_GUIDE = "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz";
@@ -48,7 +54,7 @@ export function readList(text) {
     const line = raw.trim();
     if (line.startsWith("#EXTINF:")) {
       const at = (name) => new RegExp(`(?<![\\w-])${name}="([^"]*)"`).exec(line)?.[1] ?? "";
-      const name = line.slice(line.lastIndexOf('"') + 1).replace(/^[^,]*,/, "").trim();
+      const name = plain(line.slice(line.lastIndexOf('"') + 1).replace(/^[^,]*,/, ""));
       info = { id: at("tvg-id"), logo: squared(at("tvg-logo")), name };
     } else if (info && /^https?:\/\//.test(line)) {
       if (info.name) out.push({ ...info, url: line });
@@ -132,7 +138,7 @@ export function choose({ sources, cable = { channels: [], guide: new Map() }, no
       channels.push({
         id: `${FREE}${keyOf(names[0])}`, name: names[0], group, number: ++number,
         logo: found.find((e) => /^https:/.test(e.logo))?.logo || "",
-        urls: [...on, ...found.filter((e) => !on.includes(e))].map((e) => e.url).slice(0, 5),
+        urls: [...on, ...found.filter((e) => !on.includes(e))].map((e) => e.url).slice(0, 6),
         programmes: on[0].programmes,
       });
     };
@@ -217,7 +223,7 @@ export const liveManifest = (origin) => ({
 // Kept in parts, as one stored value may be 2 MB at most.
 const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
-const partKey = (i) => `live4:${i}`;
+const partKey = (i) => `live5:${i}`;
 
 const AGAIN = 10 * 60_000;
 
@@ -313,18 +319,28 @@ export function liveMeta(live, id, origin) {
   return { meta: c ? { ...preview(c, origin), description: c.group, videos: videos(c, 0, Infinity) } : null };
 }
 
-const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], [/\/rok-/, "The Roku Channel"], [/tubi/, "Tubi"]];
+const SERVICES = [[/\/stvp-/, "Samsung TV Plus"], [/\/plu-|pluto/, "Pluto TV"], [/\/rok-/, "The Roku Channel"], [/tubi/, "Tubi"], [/plex\.tv/, "Plex"], [/xumo|cloudfront/, "Xumo"]];
 
 /** Through here, as players tell a live channel by an address that ends in .m3u8. */
 export const liveAddress = (live, key, n) => channelIn(live, `${FREE}${key}`)?.urls?.[n];
 
-export function liveStreams(live, id, base, { now = Date.now(), gone = () => false } = {}) {
+/** Where an address doesn't tell how sharp it is, it counts as middling. */
+const UNKNOWN_HEIGHT = 700;
+
+/** The sharpest picture first, as a spare is only worth something when it is the better one that is tried first. */
+export function liveStreams(live, id, base, { now = Date.now(), gone = () => false, sharp = () => 0, plays = () => false } = {}) {
   const c = channelIn(live, id);
   if (!c?.urls) return { streams: [] };
   // A programme's own id plays the channel while it is on.
   const start = Number(id.slice(c.id.length + 1)) * 1000;
   if (start && !c.programmes.some((p) => Math.abs(p.start - start) < 1000 && p.start <= now && p.stop > now)) return { streams: [] };
+  const service = (url) => SERVICES.find(([test]) => test.test(url))?.[1] || "Live";
+  const good = c.urls.map((url, n) => ({ url, n, height: sharp(url), plays: plays(url) })).filter(({ url }) => !gone(url));
+  good.sort((a, b) => b.plays - a.plays || (b.height || UNKNOWN_HEIGHT) - (a.height || UNKNOWN_HEIGHT) || a.n - b.n);
   return {
-    streams: c.urls.flatMap((url, n) => (gone(url) ? [] : [{ url: `${base}/go/${encodeURIComponent(c.id.slice(FREE.length))}/${n}.m3u8`, name: "Live", description: SERVICES.find(([test]) => test.test(url))?.[1] || "Live" }])),
+    streams: good.map(({ url, n, height }) => ({
+      url: `${base}/go/${encodeURIComponent(c.id.slice(FREE.length))}/${n}.m3u8`, name: "Live",
+      description: [service(url), height ? `${height}p` : ""].filter(Boolean).join(" · "),
+    })),
   };
 }

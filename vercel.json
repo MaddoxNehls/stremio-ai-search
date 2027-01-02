@@ -17,6 +17,8 @@
       { "protocol": "https", "hostname": "^images\\.pluto\\.tv$", "pathname": "^/channels/[^/]+/thumbnail\\.jpg$" },
       { "protocol": "https", "hostname": "^canvas-lb\\.tubitv\\.com$", "pathname": "^/opts/.*$" },
       { "protocol": "https", "hostname": "^images\\.sr\\.roku\\.com$", "pathname": "^/idType/.*$" },
+      { "protocol": "https", "hostname": "^image\\.xumo\\.com$", "pathname": "^/v1/channels/.*$" },
+      { "protocol": "https", "hostname": "^provider-static\\.plex\\.tv$", "pathname": "^/epg/.*$" },
       { "protocol": "https", "hostname": "^raw\\.githubusercontent\\.com$", "pathname": "^/yowmamasita/usa-tv-next/main/public/.*$" }
     ]
   },

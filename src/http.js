@@ -12,7 +12,7 @@ import { shelf, shelvesOf } from "./shelves.js";
 import { wallPart } from "./wall.js";
 import { extrasOf } from "./extras.js";
 import { factsOf } from "./facts.js";
-import { checkSome, isGone, playable, playsOf } from "./live-check.js";
+import { checkSome, didPlay, isGone, playable, playsOf, sharpOf } from "./live-check.js";
 import { liveAddress, liveCatalog, liveManifest, liveMeta, liveOf, liveStreams } from "./livetv.js";
 import { finishPairing, pairedLink, startPairing } from "./pair.js";
 import { runMore, runSearch } from "./search.js";
@@ -522,7 +522,7 @@ async function live({ parts, origin }) {
   const now = playable(all, plays);
   if (resource === "catalog" && decodeURIComponent(id) === "live") return json(liveCatalog(now, new URLSearchParams(extra), origin), { cache: cacheFor(300, HOUR, HOUR) });
   if (resource === "meta") return json(liveMeta(now, decodeURIComponent(id), origin), { cache: cacheFor(300, HOUR) });
-  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`, { gone: (url) => isGone(plays, url) }), { cache: cacheFor(0, 60) });
+  if (resource === "stream") return json(liveStreams(now, decodeURIComponent(id), `${origin}/live/${name}`, { gone: (url) => isGone(plays, url), sharp: (url) => sharpOf(plays, url), plays: (url) => didPlay(plays, url) }), { cache: cacheFor(0, 60) });
   return json({ error: "Not found" }, { status: 404 });
 }
 

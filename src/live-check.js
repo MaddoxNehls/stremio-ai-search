@@ -23,30 +23,39 @@ async function read(url, get, note) {
   return { url: answer.url || url, text: answer.ok ? await answer.text() : "" };
 }
 
-/** "plays", "gone", "busy", or "unsure". */
-export async function tryAddress(url, get = fetch, note = () => {}) {
+/** The sharpest picture a list of qualities offers, 0 when it doesn't say. */
+const sharpest = (text) => Math.max(0, ...[...text.matchAll(/^#EXT-X-STREAM-INF:.*?RESOLUTION=\d+x(\d+)/gm)].map((m) => Number(m[1])));
+
+/** Whether it "plays", is "gone", "busy", or "unsure", and how sharp it is. */
+export async function lookAt(url, get = fetch, note = () => {}) {
+  let height = 0;
+  const say = (found) => ({ found, height });
   try {
     let list = await read(url, get, note);
     for (let depth = 0; depth < 2; depth++) {
-      if (list.busy) return "busy";
-      if (list.text === undefined) return "unsure";
-      if (!list.text.startsWith("#EXTM3U")) return "gone";
-      if (list.text.includes("#EXTINF")) return "plays";
+      if (list.busy) return say("busy");
+      if (list.text === undefined) return say("unsure");
+      if (!list.text.startsWith("#EXTM3U")) return say("gone");
+      height ||= sharpest(list.text);
+      if (list.text.includes("#EXTINF")) return say("plays");
       const next = list.text.split("\n").map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
-      if (!next) return "gone";
+      if (!next) return say("gone");
       list = await read(new URL(next, list.url).href, get, note);
     }
-    return list.text?.includes("#EXTINF") ? "plays" : "unsure";
+    return say(list.text?.includes("#EXTINF") ? "plays" : "unsure");
   } catch (error) {
     note(`${new URL(url).hostname} ${error.name}`);
-    return "unsure";
+    return say("unsure");
   }
 }
+
+/** What an address is remembered by: some carry a visit's own number, new each time the list is made. */
+export const addressKey = (url) => url.split("?")[0];
 
 let held;
 let heldAt = 0;
 
-/** What is known: address -> [failures in a row, when it was last tried, what it did]. */
+/** What is known: address -> [failures in a row, when it was last tried, what it did, how sharp]. */
 export async function playsOf(memory) {
   if (held && Date.now() - heldAt < HELD_MS) return held;
   held = (await memory.get(KEY, 1500)) || held || {};
@@ -54,53 +63,59 @@ export async function playsOf(memory) {
   return held;
 }
 
-export const isGone = (plays, url) => (plays[url]?.[0] || 0) >= FAILS;
+const known = (plays, url) => plays[addressKey(url)];
+export const isGone = (plays, url) => (known(plays, url)?.[0] || 0) >= FAILS;
+export const sharpOf = (plays, url) => known(plays, url)?.[3] || 0;
+export const didPlay = (plays, url) => known(plays, url)?.[2] === "plays";
 
 /** The list without the channels that no longer play anywhere. */
 export const playable = (live, plays) => ({ ...live, channels: live.channels.filter((c) => !c.urls || c.urls.some((url) => !isGone(plays, url))) });
 
-/** Tries the channels that were tried longest ago, for as long as there is time: the function is stopped at 300 seconds, and then nothing is kept. One address that plays is enough. */
+/**
+ * Tries the addresses that were tried longest ago, for as long as there is
+ * time: the function is stopped at 300 seconds, and then nothing is kept. The
+ * ones behind the shared service wait for each other, beside the rest.
+ */
 export async function checkSome({ live, memory, ms = 240_000, get = fetch, pause = PAUSE_MS }) {
   const until = Date.now() + ms;
-  const known = (await memory.get(KEY, 3000)) || {};
+  const before = (await memory.get(KEY, 3000)) || {};
   const free = live.channels.filter((c) => c.urls);
+  const urls = [...new Map(free.flatMap((c) => c.urls).map((url) => [addressKey(url), url])).values()];
   // Addresses no longer in the list are forgotten.
-  const plays = Object.fromEntries(free.flatMap((c) => c.urls).filter((url) => known[url]).map((url) => [url, known[url]]));
-  const triedAt = (c) => Math.max(0, ...c.urls.map((url) => plays[url]?.[1] || 0));
+  const plays = Object.fromEntries(urls.map(addressKey).filter((key) => before[key]).map((key) => [key, before[key]]));
+  const triedAt = (url) => known(plays, url)?.[1] || 0;
   const count = { plays: 0, gone: 0, unsure: 0, busy: 0 };
   // What the services last answered, for the ones that said nothing clear.
   const answers = {};
-  const done = new Set();
-  for (const c of free.sort((a, b) => triedAt(a) - triedAt(b))) {
-    for (let i = 0; i < c.urls.length && Date.now() < until; i++) {
-      const url = c.urls[i];
-      if (done.has(url)) continue;
-      let last;
-      const found = await tryAddress(url, get, (said) => (last = said));
-      count[found]++;
-      if (found !== "plays") answers[`${found} ${last}`] = (answers[`${found} ${last}`] || 0) + 1;
-      if (found === "busy") {
-        // The same one again, once the service has calmed down.
-        i--;
-        await nap(pause * 4);
-        continue;
+  const lane = async (list, wait) => {
+    for (const url of list.sort((a, b) => triedAt(a) - triedAt(b))) {
+      for (let again = true; again && Date.now() < until; ) {
+        let last;
+        const { found, height } = await lookAt(url, get, (said) => (last = said));
+        count[found]++;
+        if (found !== "plays") answers[`${found} ${last}`] = (answers[`${found} ${last}`] || 0) + 1;
+        again = found === "busy";
+        if (again) {
+          // The same one again, once the service has calmed down.
+          await nap(pause * 4);
+          continue;
+        }
+        const [fails = 0, , , was = 0] = known(plays, url) || [];
+        plays[addressKey(url)] = [found === "plays" ? 0 : found === "gone" ? fails + 1 : fails, Date.now(), found, height || was];
+        if (wait) await nap(wait);
       }
-      done.add(url);
-      const fails = plays[url]?.[0] || 0;
-      plays[url] = [found === "plays" ? 0 : found === "gone" ? fails + 1 : fails, Date.now(), found];
-      if (SHARED.test(url)) await nap(pause);
-      if (found === "plays") break;
+      if (Date.now() >= until) return;
     }
-    if (Date.now() >= until) break;
-  }
+  };
+  await Promise.all([lane(urls.filter((url) => SHARED.test(url)), pause), lane(urls.filter((url) => !SHARED.test(url)), 0)]);
   memory.set(KEY, plays, KEEP_SECONDS);
   held = plays;
   heldAt = Date.now();
   const names = (test) => free.filter(test).map((c) => c.name);
   return {
-    ...count, answers, tried: free.filter(triedAt).length, of: free.length,
-    failed: names((c) => c.urls.every((url) => plays[url]?.[0])),
-    unsureOf: names((c) => triedAt(c) && !c.urls.some((url) => plays[url]?.[2] === "plays") && c.urls.some((url) => plays[url]?.[2] === "unsure")),
+    ...count, answers, addresses: urls.length, triedAddresses: urls.filter(triedAt).length, tried: free.filter((c) => c.urls.some(triedAt)).length, of: free.length,
+    failed: names((c) => c.urls.every((url) => known(plays, url)?.[0])),
+    unsureOf: names((c) => c.urls.some(triedAt) && !c.urls.some((url) => didPlay(plays, url)) && c.urls.some((url) => known(plays, url)?.[2] === "unsure")),
     left: live.channels.length - playable(live, plays).channels.length,
   };
 }

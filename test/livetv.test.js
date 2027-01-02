@@ -58,6 +58,8 @@ test("a channel plays from every service that has it, cable from its own add-on"
   assert.equal(liveStreams(live, "livetv:nflchannel", BASE, { now }).streams[1].url, `${BASE}/go/nflchannel/1.m3u8`);
   assert.equal(liveAddress(live, "nflchannel", 1), "https://jmp2.uk/plu-1.m3u8");
   assert.equal(liveAddress(live, "nflchannel", 7), undefined);
+  const sharp = (url) => (/plu-/.test(url) ? 1080 : 480);
+  assert.deepEqual(liveStreams(live, "livetv:nflchannel", BASE, { now, sharp, plays: () => true }).streams.map((s) => [s.description, s.url.slice(-6)]), [["Pluto TV · 1080p", "1.m3u8"], ["Samsung TV Plus · 480p", "0.m3u8"]]);
   const start = (now - 18e5) / 1000;
   assert.equal(liveStreams(live, `livetv:nflchannel:${start}`, BASE, { now }).streams.length, 2);
   assert.equal(liveStreams(live, `livetv:nflchannel:${start + 3600}`, BASE, { now }).streams.length, 0);

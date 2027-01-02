@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkSome, isGone, playable, tryAddress } from "../src/live-check.js";
+import { checkSome, isGone, lookAt, playable, sharpOf } from "../src/live-check.js";
 
 const pages = {
   "https://a/good": [200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8"],
@@ -22,7 +22,7 @@ const openStore = () => {
 
 test("only a clear answer counts against an address", async () => {
   const said = {};
-  for (const name of ["good", "gone", "empty", "refused", "busy", "silent"]) said[name] = await tryAddress(`https://a/${name}`, get);
+  for (const name of ["good", "gone", "empty", "refused", "busy", "silent"]) said[name] = (await lookAt(`https://a/${name}`, get)).found;
   assert.deepEqual(said, { good: "plays", gone: "gone", empty: "gone", refused: "unsure", busy: "busy", silent: "unsure" });
 });
 
@@ -42,4 +42,14 @@ test("a channel goes after two failures everywhere, and comes back once it plays
   pages["https://a/gone"] = [200, "#EXTM3U\n#EXTINF:4,\n1.ts"];
   await checkSome({ live, memory, get, pause: 0 });
   assert.equal((await names()).length, 5);
+});
+
+test("how sharp each address is gets remembered, whatever its visit number", async () => {
+  const lines = (...heights) => `#EXTM3U\n${heights.map((h) => `#EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1x${h},CODECS="a"\nlow.m3u8`).join("\n")}\n#EXT-X-I-FRAME-STREAM-INF:RESOLUTION=1x2160,URI="x"`;
+  const answers = { a: lines(360, 720), b: lines(1080, 540) };
+  const look = async (url) => (url.includes("low") ? get("https://a/low.m3u8") : { status: 200, ok: true, url, text: async () => answers[new URL(url).pathname.slice(1)] });
+  const memory = openStore();
+  await checkSome({ live: { channels: [{ name: "Two", urls: ["https://s/a?visit=1", "https://s/b?visit=1"] }] }, memory, get: look, pause: 0 });
+  const plays = await memory.get("live-plays");
+  assert.deepEqual(["a", "b"].map((x) => sharpOf(plays, `https://s/${x}?visit=2`)), [720, 1080]);
 });
