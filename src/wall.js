@@ -2,7 +2,7 @@ import { kept } from "./charts.js";
 import { ask } from "./shelves.js";
 
 /**
- * What hangs on The Wall: a few thousand good films and shows, found by genre
+ * What hangs on The Wall: the good films and shows of every time, found by genre
  * and by when they came out. They come in parts, each of them a mix of both,
  * so the app takes another part every time the wall is opened. Asks no AI.
  */
@@ -10,8 +10,9 @@ const ENGLISH = ["US", "GB", "CA", "AU", "IE", "NZ"];
 const over = (min, votes) => ({ imdbScore: { min }, imdbVotes: { min: votes } });
 const ERAS = [[1960, 1979], [1980, 1989], [1990, 1996], [1997, 2002], [2003, 2007], [2008, 2011], [2012, 2015], [2016, 2019], [2020, 2022], [2023, 2100]];
 const SHOW_ERAS = [[1985, 2003], [2004, 2010], [2011, 2015], [2016, 2019], [2020, 2022], [2023, 2100]];
-const FILMS = [["act", "Action", 6.6], ["cmy", "Comedy", 6.5], ["drm", "Drama", 7.2], ["scf", "Sci-Fi", 6.5], ["trl", "Thriller", 6.7], ["hrr", "Horror", 6.3], ["crm", "Crime", 6.8], ["ani", "Animation", 6.8], ["fnt", "Fantasy", 6.5], ["rma", "Romance", 6.7], ["fml", "Family", 6.5]];
-const SHOWS = [["cmy", "Comedy", 7.5], ["drm", "Drama", 7.8], ["crm", "Crime", 7.6], ["scf", "Sci-Fi", 7.4], ["act", "Action", 7.5], ["ani", "Animation", 7.5]];
+/** Only what most people found good, and many of them: nothing else gets on the wall, however long someone walks. */
+const FILMS = [["act", "Action", 7], ["cmy", "Comedy", 6.9], ["drm", "Drama", 7.4], ["scf", "Sci-Fi", 7], ["trl", "Thriller", 7], ["hrr", "Horror", 6.7], ["crm", "Crime", 7.1], ["ani", "Animation", 7.1], ["fnt", "Fantasy", 7], ["rma", "Romance", 7], ["fml", "Family", 6.9]];
+const SHOWS = [["cmy", "Comedy", 7.9], ["drm", "Drama", 8], ["crm", "Crime", 8], ["scf", "Sci-Fi", 7.8], ["act", "Action", 7.8], ["ani", "Animation", 7.8]];
 const EACH = 40;
 
 const grid = (kind, type, genres, eras, votes) => genres.flatMap(([id, genre, min]) => eras.map(([from, to]) => ({
@@ -24,8 +25,8 @@ const grid = (kind, type, genres, eras, votes) => genres.flatMap(([id, genre, mi
   },
 })));
 const CELLS = {
-  movie: grid("movie", "MOVIE", FILMS, ERAS, 50_000),
-  series: grid("series", "SHOW", SHOWS, SHOW_ERAS, 20_000),
+  movie: grid("movie", "MOVIE", FILMS, ERAS, 100_000),
+  series: grid("series", "SHOW", SHOWS, SHOW_ERAS, 50_000),
 };
 const TAKES = { movie: 5, series: 2 };
 /** Goes through all cells, but so that those of one part differ in genre and in age: steps that share no divisor with how many there are. */
@@ -41,7 +42,7 @@ export const cellsOf = (part) => ["movie", "series"].flatMap((kind) => {
 /** One part, each title with every genre it was found under. Any number will do: after the last comes the first. */
 export async function wallPart({ part, memory, get = fetch }) {
   const n = ((Math.trunc(Number(part)) || 0) % PARTS + PARTS) % PARTS;
-  return kept(memory, `wall1:${n}`, 3 * 86_400, async () => {
+  return kept(memory, `wall2:${n}`, 3 * 86_400, async () => {
     const cells = cellsOf(n);
     const lists = await Promise.allSettled(cells.map(({ kind, filter }) => ask({ kind, filter, first: EACH, get })));
     const all = new Map();

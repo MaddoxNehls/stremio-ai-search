@@ -39,3 +39,10 @@ test("any number is a part, and none at all is an error, never an empty wall tha
   assert.equal(await asked("nonsense"), await asked("0"));
   await assert.rejects(wallPart({ part: 1, memory: none, get: async () => ({ ok: false, status: 503 }) }));
 });
+
+test("nothing gets on the wall that few people saw or liked", () => {
+  for (const { kind, filter } of Array.from({ length: PARTS }, (_, i) => cellsOf(i)).flat()) {
+    assert.ok(filter.imdbScore.min >= (kind === "movie" ? 6.7 : 7.8));
+    assert.ok(filter.imdbVotes.min >= (kind === "movie" ? 50_000 : 25_000));
+  }
+});
