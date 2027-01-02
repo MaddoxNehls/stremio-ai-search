@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import { networkGuide, choose, liveAddress, liveCatalog, liveManifest, liveMeta, liveStreams, playing, readGuide, readList } from "../src/livetv.js";
 
 const BASE = "https://x/live/all";
@@ -111,4 +112,16 @@ test("guide candidates keep distinct permanent numbers and only existing groups"
   const { GROUPS } = await import("../src/livetv.js");
   assert.equal(new Set(NETWORKS.map(n => n.number)).size, NETWORKS.length);
   assert.ok(NETWORKS.every(n => GROUPS.includes(n.group) && n.number >= 2000));
+});
+
+test("a warm legacy guide cannot hide new network schedules", async () => {
+  const { liveOf } = await import("../src/livetv.js");
+  const one = { id: "livetv:network-accnetwork", name: "ACC Network" };
+  const memory = { get: async (key) => {
+    const part = { at: Date.now(), channels: [] };
+    if (!key.startsWith("live5:")) part.networks = key.endsWith(":0") ? [one] : [];
+    return gzipSync(JSON.stringify(part)).toString("base64");
+  } };
+  const cached = await liveOf({ memory });
+  assert.deepEqual(cached.networks, [one]);
 });

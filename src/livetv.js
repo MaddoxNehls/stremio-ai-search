@@ -242,7 +242,9 @@ export const liveManifest = (origin) => ({
 // Kept in parts, as one stored value may be 2 MB at most.
 const pack = (value) => gzipSync(JSON.stringify(value)).toString("base64");
 const unpack = (text) => JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString("utf8"));
-const partKey = (i) => `live5:${i}`;
+// The live5 entries lack the extra schedules. Older deployments still write
+// them, so keep their cache separate even during a rolling release.
+const partKey = (i) => `live6:${i}`;
 
 const AGAIN = 10 * 60_000;
 
